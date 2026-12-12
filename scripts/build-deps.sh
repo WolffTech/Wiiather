@@ -10,8 +10,8 @@ export DEVKITPRO DEVKITPPC PATH="$DEVKITPPC/bin:$PATH"
 GRRLIB_TAG=v4.6.1
 # Tags can move, so check the tag still points at the reviewed commit.
 GRRLIB_COMMIT=8feae891610ccd08ea2d2cb5d987fc74c47ad57c
-MBEDTLS_VERSION=3.6.7
-MBEDTLS_SHA256=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
+MBEDTLS_VERSION=3.6.8
+MBEDTLS_SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
 
 PREFIX="$DEVKITPRO/portlibs/wii"
 MACHDEP="-DGEKKO -mrvl -mcpu=750 -meabi -mhard-float"
