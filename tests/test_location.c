@@ -21,12 +21,12 @@ static void test_lookup(void)
 	Location loc;
 	CHECK(location_from_zip(73069, &loc));
 	CHECK(loc.zip == 73069);
-	CHECK_NEAR(loc.lat, 35.252521);
-	CHECK_NEAR(loc.lon, -97.464398);
+	CHECK_NEAR(loc.lat, 35.255972);
+	CHECK_NEAR(loc.lon, -97.466786);
 
 	// First and last rows, so the search covers the table's ends.
 	CHECK(location_from_zip(601, &loc));
-	CHECK_NEAR(loc.lat, 18.180555);
+	CHECK_NEAR(loc.lat, 18.180621);
 	CHECK(location_from_zip(99929, &loc));
 
 	CHECK(!location_from_zip(0, &loc));

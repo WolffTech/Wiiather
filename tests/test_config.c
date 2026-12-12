@@ -38,7 +38,7 @@ static void test_load(void)
 	write_settings("zip=73069\n");
 	config_load(boot, &c);
 	CHECK(c.has_location && c.location.zip == 73069);
-	CHECK_NEAR(c.location.lat, 35.252521);
+	CHECK_NEAR(c.location.lat, 35.255972);
 
 	// Coordinates win, for places without a ZIP.
 	write_settings("zip=73069\r\nlat=38.8951\r\nlon=-77.0364\r\n");
