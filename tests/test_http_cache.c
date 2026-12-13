@@ -102,6 +102,23 @@ static void test_cooldown(void)
 	assert(http_cache_lookup(nws, URL, ACCEPT, 720, &hit) == HTTP_CACHE_MISS);
 }
 
+static void test_spc(void)
+{
+	HttpProvider *spc = http_provider("www.spc.noaa.gov", true);
+	const char *url = "https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson";
+	HttpResponse response = { .status = 200, .body = "abc", .len = 3, .date = date };
+	char headers[] = "Cache-Control: max-age=3600\r\nAge: 15";
+	http_cache_record(spc, url, ACCEPT, 100, headers, &response);
+	assert(response.date == date + 15);
+	HttpResponse hit;
+	assert(http_cache_lookup(spc, url, ACCEPT, 101, &hit) == HTTP_CACHE_MISS);
+	response.status = 429;
+	char retry[] = "Retry-After: 600";
+	http_cache_record(spc, url, ACCEPT, 200, retry, &response);
+	assert(http_cache_lookup(spc, url, ACCEPT, 500, &hit) == HTTP_RATE_LIMITED);
+	assert(http_cache_lookup(spc, url, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
+}
+
 static void test_bounds(void)
 {
 	static char body[65538];
@@ -135,6 +152,7 @@ int main(void)
 	test_hits();
 	test_skipped();
 	test_cooldown();
+	test_spc();
 	test_bounds();
 	puts("all tests passed");
 	return 0;

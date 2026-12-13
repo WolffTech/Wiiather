@@ -272,8 +272,6 @@ void displays_tick(const WeatherSnapshot *snap, DisplayData *data)
 {
 	if (almanac_view_outdated(&data->almanac))
 		almanac_view_prepare(snap, &data->almanac);
-	if (spc_outlook_view_outdated(&data->spc_outlook))
-		spc_outlook_view_prepare(snap, &data->spc_outlook);
 	if (hourly_view_outdated(&data->hourly))
 		hourly_view_prepare(snap, &data->hourly);
 	if (hourly_graph_view_outdated(&data->hourly_graph))

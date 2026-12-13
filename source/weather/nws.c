@@ -677,63 +677,99 @@ bool nws_get_alerts(double lat, double lon, Alerts *out, time_t *now, char *err,
 	return true;
 }
 
+typedef enum { GEOMETRY_INVALID, OUTSIDE, INSIDE } Containment;
+
 // Whether a GeoJSON Polygon's rings, the area and then its holes, contain the point.
-static bool polygon_contains(json_t *rings, double lon, double lat)
+static Containment polygon_contains(json_t *rings, double lon, double lat)
 {
+	if (!json_array_size(rings))
+		return GEOMETRY_INVALID;
 	size_t i;
 	json_t *ring;
+	bool contains = true;
 	json_array_foreach(rings, i, ring) {
 		size_t n = json_array_size(ring);
+		if (n < 4)
+			return GEOMETRY_INVALID;
 		double (*points)[2] = malloc(n * sizeof *points);
-		if (n && !points)
-			return false;
+		if (!points)
+			return GEOMETRY_INVALID;
 		for (size_t k = 0; k < n; k++) {
 			json_t *point = json_array_get(ring, k);
-			points[k][0] = json_number_value(json_array_get(point, 0));
-			points[k][1] = json_number_value(json_array_get(point, 1));
+			json_t *x = json_array_get(point, 0), *y = json_array_get(point, 1);
+			if (!json_is_number(x) || !json_is_number(y)) {
+				free(points);
+				return GEOMETRY_INVALID;
+			}
+			points[k][0] = json_number_value(x);
+			points[k][1] = json_number_value(y);
 		}
 		bool inside = spc_ring_contains(points, n, lon, lat);
 		free(points);
 		if (inside != (i == 0))
-			return false;
+			contains = false;
 	}
-	return json_array_size(rings) > 0;
+	return contains ? INSIDE : OUTSIDE;
 }
 
-static bool geometry_contains(json_t *geometry, double lon, double lat)
+static Containment geometry_contains(json_t *geometry, double lon, double lat)
 {
 	const char *type = string_field(geometry, "type");
 	json_t *coordinates = json_object_get(geometry, "coordinates");
 	if (type && strcmp(type, "Polygon") == 0)
 		return polygon_contains(coordinates, lon, lat);
-	if (type && strcmp(type, "MultiPolygon") == 0) {
+	if (type && strcmp(type, "MultiPolygon") == 0 && json_array_size(coordinates)) {
 		size_t i;
 		json_t *polygon;
-		json_array_foreach(coordinates, i, polygon)
-			if (polygon_contains(polygon, lon, lat))
-				return true;
+		json_array_foreach(coordinates, i, polygon) {
+			Containment match = polygon_contains(polygon, lon, lat);
+			if (match != OUTSIDE)
+				return match;
+		}
+		return OUTSIDE;
 	}
-	return false;
+	return GEOMETRY_INVALID;
 }
 
-bool nws_get_spc_outlook(double lat, double lon, SpcOutlook *out)
+static SpcDay spc_features(json_t *features, double lon, double lat)
 {
-	bool any = false;
-	for (int day = 0; day < SPC_DAYS; day++) {
-		out->risk[day] = SPC_NONE;
-		char url[96], err[128];
-		snprintf(url, sizeof url, "https://www.spc.noaa.gov/products/outlook/day%dotlk_cat.nolyr.geojson", day + 1);
-		json_t *root = get_json(url, GEOJSON, NULL, err, sizeof err);
-		json_t *features = json_object_get(root, "features");
-		any |= json_is_array(features);
-		size_t i;
-		json_t *feature;
-		json_array_foreach(features, i, feature) {
-			SpcRisk risk = spc_risk(string_field(json_object_get(feature, "properties"), "LABEL"));
-			if (risk > out->risk[day] && geometry_contains(json_object_get(feature, "geometry"), lon, lat))
-				out->risk[day] = risk;
+	SpcDay result = { 0 };
+	size_t i;
+	json_t *feature;
+	json_array_foreach(features, i, feature) {
+		json_t *props = json_object_get(feature, "properties");
+		time_t expires = spc_expire(string_field(props, "EXPIRE"));
+		if (!expires || (i && expires != result.expires))
+			return (SpcDay){ 0 };
+		result.expires = expires;
+		const char *label = string_field(props, "LABEL");
+		json_t *geometry = json_object_get(feature, "geometry");
+		SpcRisk risk = spc_risk(label);
+		if (risk == SPC_NONE) {
+			json_t *dn = json_object_get(props, "DN");
+			const char *type = string_field(geometry, "type");
+			json_t *items = json_object_get(geometry, "geometries");
+			if (json_array_size(features) == 1 && label && !*label && json_is_integer(dn) &&
+				json_integer_value(dn) == 0 && type && !strcmp(type, "GeometryCollection") &&
+				json_is_array(items) && !json_array_size(items))
+				return result;
+			return (SpcDay){ 0 };
 		}
-		json_decref(root);
+		Containment match = geometry_contains(geometry, lon, lat);
+		if (match == GEOMETRY_INVALID)
+			return (SpcDay){ 0 };
+		if (match == INSIDE && risk > result.risk)
+			result.risk = risk;
 	}
-	return any;
+	return result;
+}
+
+SpcDay nws_get_spc_day(double lat, double lon, size_t day)
+{
+	char url[96], err[128];
+	snprintf(url, sizeof url, "https://www.spc.noaa.gov/products/outlook/day%zuotlk_cat.nolyr.geojson", day + 1);
+	json_t *root = get_json(url, GEOJSON, NULL, err, sizeof err);
+	SpcDay result = spc_features(json_object_get(root, "features"), lon, lat);
+	json_decref(root);
+	return result;
 }

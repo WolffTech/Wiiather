@@ -16,15 +16,16 @@
 struct HttpProvider {
 	const char *host;
 	uint64_t retry_at;
+	bool skip_cache;
 };
 
 HttpProvider *http_provider(const char *host, bool verified)
 {
 	static HttpProvider providers[] = {
-		{ "api.weather.gov", 0 },
-		{ "forecast.weather.gov", 0 },
-		{ "www.spc.noaa.gov", 0 },
-		{ "mesonet.agron.iastate.edu", 0 },
+		{ .host = "api.weather.gov" },
+		{ .host = "forecast.weather.gov" },
+		{ .host = "www.spc.noaa.gov", .skip_cache = true },
+		{ .host = "mesonet.agron.iastate.edu" },
 	};
 	if (!verified)
 		return NULL;
@@ -141,7 +142,7 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 	long max_age = -1, age = 0;
 	time_t expires = 0;
 	const char *retry = NULL;
-	bool cacheable = true, have_age = false;
+	bool cacheable = !provider->skip_cache, have_age = false;
 	char *save;
 	for (char *line = strtok_r(headers, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
 		char *value = strchr(line, ':');
