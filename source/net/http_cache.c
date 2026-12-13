@@ -70,6 +70,13 @@ static void evict(size_t i)
 	memmove(entries + i, entries + i + 1, (count - i) * sizeof *entries);
 }
 
+void http_cache_invalidate(const char *url)
+{
+	for (size_t i = count; i > 0; i--)
+		if (strcmp(entries[i - 1]->url, url) == 0)
+			evict(i - 1);
+}
+
 HttpLookup http_cache_lookup(HttpProvider *provider, const char *url, const char *accept, uint64_t now, HttpResponse *out)
 {
 	if (!provider)

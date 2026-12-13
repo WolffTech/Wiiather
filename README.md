@@ -161,11 +161,19 @@ For development:
 
 ```sh
 make        # wiiather.dol
-make test   # host-side unit tests (needs a native C compiler)
+make test   # host-side unit tests (needs a native C compiler and Python 3)
 make run    # send to a Wii running the Homebrew Channel with wiiload
 ```
 
 Dolphin can also run `wiiather.dol` directly.
+
+To check the bundled Travel and Regional grids against live NWS data, run
+`make validate-grids WS4KP=/path/to/ws4kp` with a local ws4kp checkout
+(default `../ws4kp`). The Python 3 script reads the original Travel coordinates
+from `datagenerators/output/travelcities.json` and checks each distinct location
+once, waiting a second between requests. It takes several minutes and exits
+with a nonzero status on mismatches or failed lookups. It leaves the bundled
+data unchanged.
 
 To publish a release, create a GitHub release with a new `vX.Y.Z` tag. The
 release workflow builds it with `make clean dist VERSION=X.Y.Z` and attaches
