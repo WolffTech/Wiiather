@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #define MAX_TRACKS 64
@@ -27,6 +28,21 @@ static bool stalled;
 static int compare_names(const void *a, const void *b)
 {
 	return strcasecmp(a, b);
+}
+
+static bool is_track_file(const char *dir, const char *name)
+{
+	if (name[0] == '.')
+		return false;
+	size_t len = strlen(name);
+	if (len <= 4 || len >= sizeof tracks[0] || strcasecmp(name + len - 4, ".mp3") != 0)
+		return false;
+	char path[sizeof folder + sizeof tracks[0] + 1];
+	int n = snprintf(path, sizeof path, "%s/%s", dir, name);
+	if (n < 0 || (size_t)n >= sizeof path)
+		return false;
+	struct stat st;
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
 // Starts a new pass, shuffled unless playing in order.
@@ -99,14 +115,16 @@ static void play_next(void)
 void music_start(const char *dir, const Config *config)
 {
 	snprintf(folder, sizeof folder, "%s", dir);
-	DIR *d = opendir(dir);
+	DIR *d = opendir(folder);
 	if (!d)
 		return;
 	struct dirent *e;
 	while ((e = readdir(d)) && track_count < MAX_TRACKS) {
-		size_t len = strlen(e->d_name);
-		if (len > 4 && len < sizeof tracks[0] && strcasecmp(e->d_name + len - 4, ".mp3") == 0)
-			snprintf(tracks[track_count++], sizeof tracks[0], "%s", e->d_name);
+		if (!is_track_file(folder, e->d_name))
+			continue;
+		int copied = snprintf(tracks[track_count], sizeof tracks[0], "%s", e->d_name);
+		if (copied > 0 && (size_t)copied < sizeof tracks[0])
+			track_count++;
 	}
 	closedir(d);
 	if (track_count == 0)
