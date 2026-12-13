@@ -27,6 +27,7 @@ static lwp_t thread;
 static mutex_t lock;
 static WeatherSnapshot shared;
 static WeatherProducts products;
+static time_t spc_clock_offset;
 static RadarImages shared_radar;
 static u32 radar_generation; // increments whenever shared_radar changes
 static char app_dir[256];
@@ -203,18 +204,43 @@ static void refresh_products(const Location *loc, u32 version, Units units, cons
 		LWP_MutexUnlock(lock);
 	}
 
-	// And the SPC Outlook.
-	SpcOutlook spc;
-	if (fetch_due(version, &products.spc, refresh) &&
-		nws_get_spc_outlook(loc->lat, loc->lon, &spc) && lock_current(version)) {
-		shared.has_spc_outlook = true;
-		shared.spc_outlook = spc;
-		shared.generation++;
-		LWP_MutexUnlock(lock);
-	}
-
 	if (fetch_due(version, &products.radar, refresh))
 		refresh_radar(loc, version, point);
+}
+
+static void refresh_spc(const Location *loc, u32 version, bool location_changed)
+{
+	static u64 next[SPC_DAYS];
+	if (!lock_current(version))
+		return;
+	if (product_due(&products.spc, false) || location_changed)
+		memset(next, 0, sizeof next);
+	for (size_t i = 0; i < SPC_DAYS && products.spc == PRODUCT_ACTIVE; i++) {
+		u64 start = gettime();
+		if (start < next[i])
+			continue;
+		LWP_MutexUnlock(lock);
+		SpcDay fetched = nws_get_spc_day(loc->lat, loc->lon, i);
+		time_t utc, rtc;
+		bool timed = https_last_date(&utc, &rtc);
+		if (!lock_current(version))
+			return;
+		if (products.spc != PRODUCT_ACTIVE)
+			break;
+		if (timed)
+			spc_clock_offset = rtc - utc;
+		time_t now = timed ? time(NULL) - spc_clock_offset : 0;
+		SpcDay *day = &shared.spc_outlook.days[i];
+		SpcDay before = *day;
+		bool success = spc_update(day, fetched, now);
+		if (before.expires != day->expires || before.risk != day->risk)
+			shared.generation++;
+		u64 finish = gettime();
+		u64 base = success ? start : finish;
+		time_t checked_at = now - (time_t)ticks_to_secs(finish - base);
+		next[i] = base + secs_to_ticks(spc_poll_delay(i, checked_at, success));
+	}
+	LWP_MutexUnlock(lock);
 }
 
 // Alerts are optional and need only the location, so failures never block
@@ -355,7 +381,8 @@ static void *worker(void *arg)
 			seen_units = units;
 			next_refresh = gettime();
 		}
-		if (version != seen_version) {
+		bool location_changed = version != seen_version;
+		if (location_changed) {
 			seen_version = version;
 			have_point = false;
 			next_alerts = next_refresh = gettime();
@@ -370,6 +397,7 @@ static void *worker(void *arg)
 		bool refresh = gettime() >= next_refresh;
 		if (refresh)
 			ready = refresh_current(&loc, version, &point, &have_point);
+		refresh_spc(&loc, version, location_changed);
 		if (ready)
 			refresh_products(&loc, version, units, &point, refresh);
 		if (refresh)
@@ -457,6 +485,8 @@ void weather_configure(const Config *config)
 void weather_snapshot(WeatherSnapshot *out)
 {
 	LWP_MutexLock(lock);
+	if (spc_drop_expired(&shared.spc_outlook, time(NULL) - spc_clock_offset))
+		shared.generation++;
 	*out = shared;
 	LWP_MutexUnlock(lock);
 }

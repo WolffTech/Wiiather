@@ -2,7 +2,6 @@
 // _spc-outlook.scss) in its standard layout: risk level names stepped up the
 // background's columns, then a bar per day reaching the day's risk.
 #include <grrlib.h>
-#include <time.h>
 
 #include "render/gfx.h"
 #include "screens.h"
@@ -42,31 +41,9 @@ static const int bar_widths[] = {
 	[SPC_TSTM] = 60, [SPC_MRGL] = 150, [SPC_SLGT] = 210, [SPC_ENH] = 270, [SPC_MDT] = 330, [SPC_HIGH] = 390,
 };
 
-// The RTC holds local time, so whole days since the epoch are local dates.
-static long rtc_day(time_t rtc)
-{
-	return (long)(rtc / 86400);
-}
-
 void spc_outlook_view_prepare(const WeatherSnapshot *snap, SpcOutlookView *out)
 {
-	out->ready = snap->has_spc_outlook && spc_outlook_has_risk(&snap->spc_outlook);
-	if (!out->ready)
-		return;
-	time_t now = time(NULL);
-	out->rtc_day = rtc_day(now);
-	for (size_t i = 0; i < SPC_DAYS; i++) {
-		time_t day = now + (time_t)i * 86400;
-		struct tm tm;
-		localtime_r(&day, &tm);
-		strftime(out->weekdays[i], sizeof out->weekdays[i], "%A", &tm);
-		out->risk[i] = snap->spc_outlook.risk[i];
-	}
-}
-
-bool spc_outlook_view_outdated(const SpcOutlookView *view)
-{
-	return view->ready && view->rtc_day != rtc_day(time(NULL));
+	out->ready = spc_outlook_rows(&snap->spc_outlook, out->rows);
 }
 
 static void quad(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, f32 x3, f32 y3, u32 c0, u32 c1, u32 c2, u32 c3)
@@ -103,9 +80,11 @@ void spc_outlook_view_draw(const SpcOutlookView *view)
 			ALIGN_LEFT, levels[i]);
 	for (size_t i = 0; i < SPC_DAYS; i++) {
 		f32 top = DAYS_TOP + i * DAY_HEIGHT + DAY_PADDING_TOP;
-		gfx_text(&day_style, DAY_NAME_RIGHT, top, ALIGN_RIGHT, view->weekdays[i]);
-		if (view->risk[i] != SPC_NONE)
-			draw_bar(BAR_LEFT, top, bar_widths[view->risk[i]]);
+		gfx_text(&day_style, DAY_NAME_RIGHT, top, ALIGN_RIGHT, view->rows[i].label);
+		if (!view->rows[i].available)
+			gfx_text(&day_style, BAR_LEFT, top, ALIGN_LEFT, "Unavailable");
+		else if (view->rows[i].risk != SPC_NONE)
+			draw_bar(BAR_LEFT, top, bar_widths[view->rows[i].risk]);
 	}
 	gfx_clip_reset();
 }
