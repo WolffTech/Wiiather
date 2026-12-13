@@ -1,0 +1,22 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "config.h"
+
+typedef struct {
+	DisplayId display;
+	size_t screen;
+	uint32_t started_ms;
+	bool active;
+} Rotation;
+
+typedef struct {
+	size_t (*screen_count)(DisplayId id, const void *ctx);
+	uint32_t (*screen_ms)(DisplayId id, size_t screen, const void *ctx);
+	void (*on_finish)(DisplayId id, void *ctx);
+} RotationCallbacks;
+
+void rotation_step(Rotation *r, const Config *config, uint32_t now_ms, const RotationCallbacks *cb, void *ctx);
+bool rotation_scroll_visible(const Rotation *r);

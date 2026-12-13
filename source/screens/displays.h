@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "screens.h"
+#include "util/rotation.h"
 
 // Formatted data for every display, rebuilt when the weather changes.
 typedef struct {
@@ -30,20 +31,13 @@ void displays_prepare(const WeatherSnapshot *snap, DisplayData *out);
 // frame.
 void displays_tick(const WeatherSnapshot *snap, DisplayData *data);
 
-typedef struct {
-	DisplayId display;
-	size_t screen;
-	u32 started_ms;
-	bool running; // false until the first update, so the first screen gets its full time
-} Rotation;
-
 // Advances to the next screen when the current one's time is up, skipping
 // displays hidden in `config`.
 void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms);
 
 // `rotation_ms` is the clock given to rotation_update; `now_ms` drives the
 // icon animations.
-void displays_draw(const Rotation *r, const DisplayData *data, u32 rotation_ms, u32 now_ms);
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms);
 
 // Whether the current display shows the bottom bar (ws4kp's okToDrawCurrentConditions).
 bool displays_scroll_visible(const Rotation *r);

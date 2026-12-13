@@ -281,39 +281,39 @@ void displays_tick(const WeatherSnapshot *snap, DisplayData *data)
 	radar_view_update(&data->radar);
 }
 
-void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms)
+static size_t display_screen_count(DisplayId id, const void *ctx)
 {
-	if (!r->running) {
-		r->running = true;
-		r->started_ms = now_ms;
-	}
-	const Display *d = &displays[r->display];
-	size_t screens = screen_count(data, r->display, config);
-	if (r->screen < screens && now_ms - r->started_ms < d->screen_ms(data, r->screen))
-		return;
-	r->started_ms = now_ms;
-	if (r->screen + 1 < screens) {
-		r->screen++;
-		return;
-	}
-	// ws4kp shows alerts once, until they change or ten fetches pass.
-	if (r->screen < screens && d->draw == hazards_display_draw)
-		hazards_mark_viewed(&data->hazards);
-	r->screen = 0;
-	for (size_t i = 1; i <= DISPLAY_COUNT; i++) {
-		size_t next = (r->display + i) % DISPLAY_COUNT;
-		if (screen_count(data, next, config) > 0) {
-			r->display = (DisplayId)next;
-			return;
-		}
-	}
+	return displays[id].screen_count(ctx);
 }
 
-void displays_draw(const Rotation *r, const DisplayData *data, u32 rotation_ms, u32 now_ms)
+static uint32_t display_screen_ms(DisplayId id, size_t screen, const void *ctx)
 {
-	const Display *d = &displays[r->display];
-	screen_elapsed_ms = rotation_ms - r->started_ms;
-	if (r->screen < d->screen_count(data)) {
+	return displays[id].screen_ms(ctx, screen);
+}
+
+static void display_on_finish(DisplayId id, void *ctx)
+{
+	DisplayData *data = ctx;
+	// ws4kp shows alerts once, until they change or ten fetches pass.
+	if (id == DISPLAY_HAZARDS)
+		hazards_mark_viewed(&data->hazards);
+}
+
+void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms)
+{
+	static const RotationCallbacks callbacks = {
+		display_screen_count,
+		display_screen_ms,
+		display_on_finish,
+	};
+	rotation_step(r, config, now_ms, &callbacks, data);
+}
+
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms)
+{
+	if (r->active && r->screen < screen_count(data, r->display, config)) {
+		const Display *d = &displays[r->display];
+		screen_elapsed_ms = rotation_ms - r->started_ms;
 		d->draw(data, r->screen, now_ms);
 		// Hazards fill the screen without a header.
 		if (d->draw != hazards_display_draw)
@@ -325,6 +325,5 @@ bool displays_scroll_visible(const Rotation *r)
 {
 	// Hazards and the radar fill the screen; ws4kp sets
 	// okToDrawCurrentConditions = false.
-	const Display *d = &displays[r->display];
-	return d->draw != hazards_display_draw && d->draw != radar_draw;
+	return rotation_scroll_visible(r);
 }
