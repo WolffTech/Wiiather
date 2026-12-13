@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <network.h>
+#include <ogc/lwp_watchdog.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <psa/crypto.h>
 
 #include "cacert_pem.h"
+#include "http_cache.h"
 #include "util/utc.h"
 
 #define USER_AGENT "Wiiather/" WIIATHER_VERSION " (https://github.com/WolffTech/Wiiather; nick@wolff.tech)"
@@ -385,10 +387,6 @@ static bool parse_response(Buffer *raw, HttpResponse *out, char *location, size_
 		if (!utc_parse_http_date(date, &out->date))
 			out->date = 0;
 	}
-	if (out->date) {
-		last_date = out->date;
-		last_date_rtc = time(NULL);
-	}
 	if ((value_len = find_header(headers, "Transfer-Encoding", &value)) > 0 &&
 	    strncasecmp(value, "chunked", 7) == 0) {
 		long decoded = dechunk(body, body_len);
@@ -420,19 +418,36 @@ static bool get(const char *url_str, const char *accept, bool verify, HttpRespon
 
 	char current[640];
 	snprintf(current, sizeof current, "%s", url_str);
+	bool weather = verify;
 	for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
 		Url url;
 		if (!parse_url(current, &url)) {
 			set_err(err, err_len, "unsupported URL: %.60s", current);
 			return false;
 		}
+		HttpProvider *provider = http_provider(url.host, weather);
+		weather = provider != NULL;
+		HttpLookup lookup = http_cache_lookup(provider, current, accept, ticks_to_secs(gettime()), out);
+		if (lookup == HTTP_CACHE_HIT)
+			return true;
+		if (lookup == HTTP_RATE_LIMITED) {
+			set_err(err, err_len, "HTTP 429 from %s. Try again later.", url.host);
+			return false;
+		}
+
 		Buffer raw = { 0 };
 		char location[512];
 		bool ok = tls_exchange(&url, accept, verify, &raw, err, err_len) &&
 			  parse_response(&raw, out, location, sizeof location, err, err_len);
+		if (ok)
+			http_cache_record(provider, current, accept, ticks_to_secs(gettime()), raw.data, out);
 		free(raw.data);
 		if (!ok)
 			return false;
+		if (out->date) {
+			last_date = out->date;
+			last_date_rtc = time(NULL);
+		}
 
 		bool redirect = out->status >= 300 && out->status < 400 && location[0];
 		if (!redirect)
