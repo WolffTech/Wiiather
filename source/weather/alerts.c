@@ -65,34 +65,29 @@ static int severity_score(const Alert *a)
 	return score;
 }
 
-void alerts_select(Alerts *a)
+void alerts_consider(Alerts *a, const Alert *candidate, time_t now)
 {
-	if (a->count > ALERTS_MAX)
-		a->count = ALERTS_MAX;
-
 	// ws4kp also counts "Unknown" alerts here, which then hides every alert
 	// when the only immediate one has unknown severity; count shown ones only.
-	bool has_immediate = false;
-	for (size_t i = 0; i < a->count; i++)
-		has_immediate |= a->alerts[i].immediate && a->alerts[i].severity != SEVERITY_UNKNOWN;
+	if (candidate->severity == SEVERITY_UNKNOWN || (now && candidate->expires && candidate->expires <= now))
+		return;
 
-	// Stable insertion sort, most severe first. Alerts are large, so sort indexes.
-	size_t order[ALERTS_MAX];
-	for (size_t i = 0; i < a->count; i++) {
-		size_t j = i;
-		for (; j > 0 && severity_score(&a->alerts[order[j - 1]]) < severity_score(&a->alerts[i]); j--)
-			order[j] = order[j - 1];
-		order[j] = i;
+	if (a->count && a->alerts[0].immediate != candidate->immediate) {
+		if (!candidate->immediate)
+			return;
+		memset(a, 0, sizeof *a);
 	}
 
-	static Alerts sorted;
-	sorted.count = 0;
-	for (size_t i = 0; i < a->count; i++) {
-		const Alert *alert = &a->alerts[order[i]];
-		if (alert->severity != SEVERITY_UNKNOWN && (!has_immediate || alert->immediate))
-			sorted.alerts[sorted.count++] = *alert;
-	}
-	*a = sorted;
+	int score = severity_score(candidate);
+	size_t pos = 0;
+	while (pos < a->count && severity_score(&a->alerts[pos]) >= score)
+		pos++;
+	if (pos == ALERTS_MAX)
+		return;
+	if (a->count < ALERTS_MAX)
+		a->count++;
+	memmove(a->alerts + pos + 1, a->alerts + pos, (a->count - pos - 1) * sizeof *candidate);
+	a->alerts[pos] = *candidate;
 }
 
 bool alerts_drop_expired(Alerts *a, time_t now)
