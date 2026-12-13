@@ -318,7 +318,13 @@ void displays_draw(const Rotation *r, const DisplayData *data, const Config *con
 		// Hazards fill the screen without a header.
 		if (d->draw != hazards_display_draw)
 			header_logo_draw();
+		return;
 	}
+	gfx_image(IMG_BACKGROUND_1, 0, 0);
+	header_draw("Wiiather", NULL, false);
+	status_message_draw("No display data available",
+		"None of your enabled displays have data right now. Press A to open Settings.");
+	header_logo_draw();
 }
 
 bool displays_scroll_visible(const Rotation *r)
