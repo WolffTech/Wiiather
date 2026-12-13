@@ -59,7 +59,9 @@ static void test_periods(void)
 	f.periods[2] = period("Thursday", "Thu", true, 80, 300);
 	f.periods[3] = period("Thursday Night", "Thu", false, 62, 400);
 	f.periods[4] = period("Friday", "Fri", true, 82, 500);
-	forecast_drop_expired(&f, 100);
+	CHECK(!forecast_drop_expired(&f, 99));
+	CHECK(forecast_drop_expired(&f, 100));
+	CHECK(!forecast_drop_expired(&f, 100));
 	CHECK(f.count == 4);
 	CHECK_STR(f.periods[0].name, "Tonight");
 
@@ -77,6 +79,10 @@ static void test_periods(void)
 	char text[256];
 	forecast_local_text(&f.periods[0], text, sizeof text);
 	CHECK_STR(text, "Tonight...Clear then cloudy. Low around 60...not as warm.");
+
+	CHECK(forecast_drop_expired(&f, 500));
+	CHECK(f.count == 0);
+	CHECK(!forecast_drop_expired(&f, 501));
 }
 
 static void test_travel(void)
@@ -89,7 +95,7 @@ static void test_travel(void)
 	TravelDay day;
 	CHECK(forecast_travel_day(&f, &day));
 	CHECK_STR(day.weekday, "Wed");
-	CHECK(day.high == 84 && day.low == 60);
+	CHECK(day.high == 84 && day.low == 60 && day.end == 100);
 	CHECK_STR(day.icon_url, "/icons/land/day/sct");
 
 	// Starting at night, the next day's high pairs with the night after it.
@@ -98,7 +104,7 @@ static void test_travel(void)
 	f.periods[f.count++] = period("Thursday Night", "Thu", false, 62, 400);
 	CHECK(forecast_travel_day(&f, &day));
 	CHECK_STR(day.weekday, "Thu");
-	CHECK(day.high == 80 && day.low == 62);
+	CHECK(day.high == 80 && day.low == 62 && day.end == 300);
 
 	f.periods[2].has_temperature = false;
 	CHECK(!forecast_travel_day(&f, &day));

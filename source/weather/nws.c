@@ -351,26 +351,35 @@ static bool get_regional_observation(const char *station_id, ObsReading *out)
 	return true;
 }
 
-bool nws_get_regional(RegionalSource *source, RegionalData *out)
+static bool ensure_gridpoint(RegionalSite *site)
+{
+	if (!site->has_gridpoint)
+		site->has_gridpoint = get_gridpoint(site->lat, site->lon, &site->gridpoint);
+	return site->has_gridpoint;
+}
+
+bool nws_get_regional_observation(RegionalSource *source, RegionalPeriod *out)
+{
+	if (!ensure_gridpoint(&source->site))
+		return false;
+	if (!source->station_id[0] && !get_regional_station(&source->site.gridpoint, source->station_id))
+		return false;
+	ObsReading obs;
+	return get_regional_observation(source->station_id, &obs) && regional_observation(&obs, out);
+}
+
+bool nws_get_regional_forecast(RegionalSource *source, RegionalPeriods *out)
 {
 	RegionalSite *site = &source->site;
-	if (!site->has_gridpoint) {
-		if (!get_gridpoint(site->lat, site->lon, &site->gridpoint))
-			return false;
-		site->has_gridpoint = true;
-	}
-
+	if (!ensure_gridpoint(site))
+		return false;
 	static Forecast forecast;
 	char url[128], err[128];
 	snprintf(url, sizeof url, API "/gridpoints/%s/%u,%u/forecast?units=us", site->gridpoint.wfo, site->gridpoint.x,
 		site->gridpoint.y);
 	if (!get_forecast(url, &forecast, err, sizeof err))
 		return false;
-
-	ObsReading obs;
-	if (!source->station_id[0] && !get_regional_station(&site->gridpoint, source->station_id))
-		return false;
-	return get_regional_observation(source->station_id, &obs) && regional_data(&obs, &forecast, out);
+	return regional_forecast(&forecast, out);
 }
 
 // Expands one gridpoint series into `measures`, or into `weather` flags for

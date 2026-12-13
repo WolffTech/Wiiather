@@ -44,45 +44,44 @@ void regional_forecast_prepare(const RegionalForecast *regional, Units units, Re
 	out->origin_y = regional->frame.origin_y;
 	// Sites without data are left off the map.
 	out->count = 0;
-	const RegionalData *first = NULL;
-	for (size_t i = 0; i < regional->count; i++) {
-		if (!regional->has_data[i])
-			continue;
-		const RegionalData *data = &regional->data[i];
-		if (!first)
-			first = data;
-		const RegionalSite *site = &regional->sites[i];
-		RegionalLabel *label = &out->labels[out->count++];
-		memcpy(label->name, site->name, sizeof label->name);
-		label->x = site->x;
-		label->y = site->y;
-		for (size_t s = 0; s < REGIONAL_SCREENS; s++) {
-			label->icons[s] = nws_small_icon(data->periods[s].icon_url);
-			snprintf(label->temperatures[s], sizeof label->temperatures[s], "%d",
-				units_temperature_convert(data->periods[s].temperature, UNITS_US, units));
+	for (size_t s = 0; s < REGIONAL_SCREENS; s++) {
+		RegionalScreen *screen = &out->screens[out->count];
+		screen->count = 0;
+		const RegionalPeriod *first = NULL;
+		for (size_t i = 0; i < regional->count; i++) {
+			const RegionalPeriod *period = regional_period(&regional->data[i], s);
+			if (!period)
+				continue;
+			if (!first)
+				first = period;
+			const RegionalSite *site = &regional->sites[i];
+			RegionalLabel *label = &screen->labels[screen->count++];
+			memcpy(label->name, site->name, sizeof label->name);
+			label->x = site->x;
+			label->y = site->y;
+			label->icon = nws_small_icon(period->icon_url);
+			snprintf(label->temperature, sizeof label->temperature, "%d",
+				units_temperature_convert(period->temperature, UNITS_US, units));
 		}
-	}
-
-	// ws4kp titles the forecasts after the first site's periods.
-	snprintf(out->title_bottom[0], sizeof out->title_bottom[0], "Observations");
-	for (size_t s = 1; s < REGIONAL_SCREENS; s++) {
-		const RegionalPeriod *p = first ? &first->periods[s] : NULL;
-		snprintf(out->title_bottom[s], sizeof out->title_bottom[s], "%s%s",
-			p ? forecast_weekday_name(p->weekday) : "", p && !p->is_daytime ? " Night" : "");
+		if (!first)
+			continue;
+		// ws4kp titles the forecasts after the first site's periods.
+		screen->observations = s == 0;
+		if (screen->observations)
+			snprintf(screen->title_bottom, sizeof screen->title_bottom, "Observations");
+		else
+			snprintf(screen->title_bottom, sizeof screen->title_bottom, "%s%s",
+				forecast_weekday_name(first->weekday), first->is_daytime ? "" : " Night");
+		out->count++;
 	}
 }
 
-const char *regional_forecast_title_top(size_t screen)
-{
-	return screen == 0 ? "Regional" : "Forecast for";
-}
-
-static void draw_label(const RegionalLabel *label, size_t screen, u32 time_ms)
+static void draw_label(const RegionalLabel *label, u32 time_ms)
 {
 	f32 x = label->x, y = MAIN_TOP + label->y;
 
 	// img { max-height: 32px } keeps the aspect ratio.
-	IconId icon = label->icons[screen];
+	IconId icon = label->icon;
 	const IconAsset *a = &icon_assets[icon];
 	f32 h = a->h > ICON_MAX_HEIGHT ? ICON_MAX_HEIGHT : a->h;
 	gfx_icon_scaled(icon, x + ICON_LEFT, y + ICON_TOP, a->w * h / a->h, h, time_ms);
@@ -91,7 +90,7 @@ static void draw_label(const RegionalLabel *label, size_t screen, u32 time_ms)
 
 	// Right-aligned in its box; text too wide starts at the box's left edge
 	// and overflows to the right.
-	const char *temp = label->temperatures[screen];
+	const char *temp = label->temperature;
 	f32 w = gfx_text_width(temp_style.font, temp);
 	gfx_text(&temp_style, x + TEMP_LEFT + (w < TEMP_WIDTH ? TEMP_WIDTH - w : 0), y + TEMP_TOP, ALIGN_LEFT, temp);
 }
@@ -100,7 +99,8 @@ void regional_forecast_draw(const RegionalForecastView *view, size_t screen, u32
 {
 	gfx_clip(0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
 	gfx_map(view->map, view->origin_x, view->origin_y, REGIONAL_MAP_SCALE, 0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
-	for (size_t i = 0; i < view->count; i++)
-		draw_label(&view->labels[i], screen, time_ms);
+	const RegionalScreen *page = &view->screens[screen];
+	for (size_t i = 0; i < page->count; i++)
+		draw_label(&page->labels[i], time_ms);
 	gfx_clip_reset();
 }

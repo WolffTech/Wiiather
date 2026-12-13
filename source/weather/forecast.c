@@ -6,13 +6,20 @@
 
 #include "util/utc.h"
 
-void forecast_drop_expired(Forecast *f, time_t now)
+bool forecast_drop_expired(Forecast *f, time_t now)
 {
 	size_t kept = 0;
-	for (size_t i = 0; i < f->count; i++)
-		if (f->periods[i].end > now)
-			f->periods[kept++] = f->periods[i];
+	for (size_t i = 0; i < f->count; i++) {
+		if (f->periods[i].end <= now)
+			continue;
+		if (kept != i)
+			f->periods[kept] = f->periods[i];
+		kept++;
+	}
+	if (kept == f->count)
+		return false;
 	f->count = kept;
+	return true;
 }
 
 static const char *const weekdays[][2] = {
@@ -153,7 +160,7 @@ bool forecast_travel_day(const Forecast *f, TravelDay *out)
 	const ForecastPeriod *p = &f->periods[day], *night = &f->periods[day + 1];
 	if (!p->has_temperature || !night->has_temperature)
 		return false;
-	*out = (TravelDay){ .high = p->temperature, .low = night->temperature };
+	*out = (TravelDay){ .high = p->temperature, .low = night->temperature, .end = p->end };
 	snprintf(out->weekday, sizeof out->weekday, "%s", p->weekday);
 	snprintf(out->icon_url, sizeof out->icon_url, "%s", p->icon_url);
 	return true;

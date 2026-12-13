@@ -167,24 +167,49 @@ bool regional_obs_prefer_mapclick(const ObsReading *api, const ObsReading *mapcl
 	return m <= a && (fresher || m < a);
 }
 
-bool regional_data(const ObsReading *obs, const Forecast *forecast, RegionalData *out)
+bool regional_observation(const ObsReading *obs, RegionalPeriod *p)
 {
-	if (obs_missing(obs) > 0 || forecast->count < REGIONAL_SCREENS)
+	if (obs_missing(obs) > 0)
 		return false;
-	RegionalPeriod *p = &out->periods[0];
 	*p = (RegionalPeriod){
 		// JavaScript's Math.round
 		.temperature = (int)floor(obs->temperature.value * 9 / 5 + 32 + 0.5),
 		.is_daytime = strstr(obs->icon_url, "/day/") != NULL,
 	};
 	snprintf(p->icon_url, sizeof p->icon_url, "%s", obs->icon_url);
-	for (size_t i = 1; i < REGIONAL_SCREENS; i++) {
-		const ForecastPeriod *f = &forecast->periods[i];
-		p = &out->periods[i];
+	return true;
+}
+
+bool regional_forecast(const Forecast *forecast, RegionalPeriods *out)
+{
+	if (forecast->count < REGIONAL_SCREENS)
+		return false;
+	out->count = REGIONAL_SCREENS - 1;
+	for (size_t i = 0; i < out->count; i++) {
+		const ForecastPeriod *f = &forecast->periods[i + 1];
+		RegionalPeriod *p = &out->periods[i];
 		// A missing temperature reads as 0, as in ws4kp.
-		*p = (RegionalPeriod){ .temperature = f->temperature, .is_daytime = f->is_daytime };
+		*p = (RegionalPeriod){ .temperature = f->temperature, .is_daytime = f->is_daytime,
+			.starts = forecast->periods[i].end };
 		snprintf(p->icon_url, sizeof p->icon_url, "%s", f->icon_url);
 		memcpy(p->weekday, f->weekday, sizeof p->weekday);
 	}
 	return true;
+}
+
+bool regional_drop_expired(RegionalPeriods *forecast, time_t now)
+{
+	size_t before = forecast->count;
+	while (forecast->count && forecast->periods[0].starts <= now) {
+		forecast->count--;
+		memmove(forecast->periods, forecast->periods + 1, forecast->count * sizeof forecast->periods[0]);
+	}
+	return before != forecast->count;
+}
+
+const RegionalPeriod *regional_period(const RegionalData *data, size_t screen)
+{
+	if (screen == 0)
+		return data->has_observation ? &data->observation : NULL;
+	return screen <= data->forecast.count ? &data->forecast.periods[screen - 1] : NULL;
 }

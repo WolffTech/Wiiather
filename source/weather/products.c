@@ -10,15 +10,19 @@ static void set_enabled(ProductState *state, bool enabled)
 
 void products_configure(WeatherProducts *products, const Config *config)
 {
-	set_enabled(&products->forecast, config_display_shown(config, DISPLAY_LOCAL) ||
+	products->forecast.interval = FORECAST_SECONDS;
+	products->hourly.interval = FORECAST_SECONDS;
+	set_enabled(&products->forecast.state, config_display_shown(config, DISPLAY_LOCAL) ||
 		config_display_shown(config, DISPLAY_EXTENDED));
-	set_enabled(&products->hourly, config_display_shown(config, DISPLAY_HOURLY) ||
+	set_enabled(&products->hourly.state, config_display_shown(config, DISPLAY_HOURLY) ||
 		config_display_shown(config, DISPLAY_HOURLY_GRAPH));
-	set_enabled(&products->latest, config_display_shown(config, DISPLAY_LATEST_OBSERVATIONS));
+	set_enabled(&products->latest.state, config_display_shown(config, DISPLAY_LATEST_OBSERVATIONS));
 	set_enabled(&products->spc, config_display_shown(config, DISPLAY_SPC_OUTLOOK));
-	set_enabled(&products->radar, config_display_shown(config, DISPLAY_RADAR));
+	set_enabled(&products->radar.state, config_display_shown(config, DISPLAY_RADAR));
 	set_enabled(&products->travel, config_display_shown(config, DISPLAY_TRAVEL));
-	set_enabled(&products->regional, config_display_shown(config, DISPLAY_REGIONAL));
+	bool regional = config_display_shown(config, DISPLAY_REGIONAL);
+	set_enabled(&products->regional_observations, regional);
+	set_enabled(&products->regional_forecasts, regional);
 }
 
 bool product_due(ProductState *state, bool refresh)
@@ -26,6 +30,16 @@ bool product_due(ProductState *state, bool refresh)
 	if (*state == PRODUCT_DISABLED || (*state == PRODUCT_ACTIVE && !refresh))
 		return false;
 	*state = PRODUCT_ACTIVE;
+	return true;
+}
+
+bool product_fetch_due(ScheduledProduct *product, bool refresh, uint64_t now)
+{
+	if (!product->interval)
+		return product_due(&product->state, refresh);
+	if (!product_due(&product->state, now >= product->next))
+		return false;
+	product->next = now + product->interval;
 	return true;
 }
 

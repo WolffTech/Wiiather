@@ -40,8 +40,8 @@ typedef struct {
 	char station_id[8]; // "" until looked up
 } RegionalSource;
 
-// One Regional Forecast site's latest observation and next two forecast periods.
-bool nws_get_regional(RegionalSource *source, RegionalData *out);
+bool nws_get_regional_observation(RegionalSource *source, RegionalPeriod *out);
+bool nws_get_regional_forecast(RegionalSource *source, RegionalPeriods *out);
 
 // Gridpoint data expanded to hours from the server's current hour.
 bool nws_get_hourly(const NwsPoint *point, HourlyForecast *out, char *err, size_t err_len);

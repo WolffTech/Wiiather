@@ -56,11 +56,19 @@ typedef struct {
 	int temperature; // degF
 	char icon_url[160]; // the night icon is picked from the URL
 	bool is_daytime;
+	time_t starts;
 	char weekday[4]; // forecast periods only, for the title
 } RegionalPeriod;
 
 typedef struct {
-	RegionalPeriod periods[REGIONAL_SCREENS];
+	size_t count;
+	RegionalPeriod periods[REGIONAL_SCREENS - 1];
+} RegionalPeriods;
+
+typedef struct {
+	bool has_observation;
+	RegionalPeriod observation;
+	RegionalPeriods forecast;
 } RegionalData;
 
 // Whether to ask MapClick for a better reading. `now` is UTC, 0 if unknown.
@@ -69,7 +77,7 @@ bool regional_obs_needs_mapclick(const ObsReading *api, time_t now);
 // Whether the MapClick reading should replace the API's.
 bool regional_obs_prefer_mapclick(const ObsReading *api, const ObsReading *mapclick);
 
-// Fills the observation and the forecast's second and third periods. False if
-// the reading lacks a temperature, description or icon, or the forecast has
-// fewer than three periods. Expired periods must already be dropped.
-bool regional_data(const ObsReading *obs, const Forecast *forecast, RegionalData *out);
+bool regional_observation(const ObsReading *obs, RegionalPeriod *out);
+bool regional_forecast(const Forecast *forecast, RegionalPeriods *out);
+bool regional_drop_expired(RegionalPeriods *forecast, time_t now);
+const RegionalPeriod *regional_period(const RegionalData *data, size_t screen);

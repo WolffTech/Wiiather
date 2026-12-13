@@ -25,7 +25,6 @@ typedef struct {
 	RegionalFrame frame;
 	size_t count; // 0 until the location's state is known
 	RegionalSite sites[REGIONAL_MAX_SITES];
-	bool has_data[REGIONAL_MAX_SITES];
 	RegionalData data[REGIONAL_MAX_SITES];
 } RegionalForecast;
 
