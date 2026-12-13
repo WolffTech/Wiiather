@@ -2,7 +2,7 @@
 #include <gctypes.h>
 #include <time.h>
 
-#include "location.h"
+#include "config.h"
 #include "nws.h"
 #include "radar.h"
 
@@ -67,12 +67,12 @@ typedef struct {
 
 // Starts the background thread that brings up the network and refreshes
 // weather for the location periodically. Without a location, it waits for
-// weather_set_location. `dir` is the app's folder, which holds the downloaded
+// weather_set_location. `config->dir` is the app's folder, which holds the downloaded
 // CA bundle.
-void weather_start(const Location *location, Units units, const char *dir);
+void weather_start(const Config *config);
 
-// Switches units, refetching the forecast, whose text is in its units.
-void weather_set_units(Units units);
+// Applies display and unit changes, refetching the forecast when its units change.
+void weather_configure(const Config *config);
 
 // Switches to a new location, dropping the old location's data.
 void weather_set_location(const Location *location);
