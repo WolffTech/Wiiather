@@ -120,7 +120,7 @@ static void travel_draw(const DisplayData *d, size_t screen, u32 time_ms)
 
 static size_t regional_count(const DisplayData *d)
 {
-	return d->regional.count ? REGIONAL_SCREENS : 0;
+	return d->regional.count;
 }
 
 static u32 regional_ms(const DisplayData *d, size_t screen)
@@ -131,7 +131,8 @@ static u32 regional_ms(const DisplayData *d, size_t screen)
 static void regional_draw(const DisplayData *d, size_t screen, u32 time_ms)
 {
 	gfx_image(IMG_BACKGROUND_1, 0, 0);
-	header_draw(regional_forecast_title_top(screen), d->regional.title_bottom[screen], false);
+	const RegionalScreen *page = &d->regional.screens[screen];
+	header_draw(page->observations ? "Regional" : "Forecast for", page->title_bottom, false);
 	regional_forecast_draw(&d->regional, screen, time_ms);
 }
 

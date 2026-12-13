@@ -140,6 +140,7 @@ static void test_data(void)
 	const char *weekdays[] = { "Wed", "Wed", "Thu" };
 	for (int i = 0; i < 3; i++) {
 		ForecastPeriod *p = &f.periods[i];
+		p->end = (i + 1) * 100;
 		p->is_daytime = i != 1;
 		p->has_temperature = i != 2;
 		p->temperature = p->has_temperature ? 50 + i : 0;
@@ -147,23 +148,38 @@ static void test_data(void)
 		snprintf(p->icon_url, sizeof p->icon_url, "https://api.weather.gov/icons/land/day/few?size=medium#%d", i);
 	}
 	ObsReading obs = reading(10000, true);
-	RegionalData d;
-	CHECK(regional_data(&obs, &f, &d));
-	CHECK(d.periods[0].temperature == 71); // 21.4 degC
-	CHECK(!d.periods[0].is_daytime);
-	CHECK_STR(d.periods[0].icon_url, obs.icon_url);
-	CHECK(d.periods[1].temperature == 51 && !d.periods[1].is_daytime);
-	CHECK_STR(d.periods[1].weekday, "Wed");
-	CHECK(d.periods[2].temperature == 0 && d.periods[2].is_daytime);
-	CHECK_STR(d.periods[2].weekday, "Thu");
-	CHECK_STR(d.periods[2].icon_url, f.periods[2].icon_url);
+	RegionalData d = { 0 };
+	CHECK(!regional_period(&d, 0));
+	d.has_observation = regional_observation(&obs, &d.observation);
+	CHECK(regional_period(&d, 0) == &d.observation);
+	CHECK(d.observation.temperature == 71); // 21.4 degC
+	CHECK(!d.observation.is_daytime);
+	CHECK_STR(d.observation.icon_url, obs.icon_url);
+	CHECK(!regional_period(&d, 1));
+	CHECK(!regional_period(&d, 2));
 
-	// Every required observation field and three periods are needed.
+	CHECK(regional_forecast(&f, &d.forecast));
+	const RegionalPeriod *first = regional_period(&d, 1), *second = regional_period(&d, 2);
+	CHECK(first && first->temperature == 51 && !first->is_daytime);
+	CHECK(second && second->temperature == 0 && second->is_daytime);
+	CHECK(first && !strcmp(first->weekday, "Wed"));
+	CHECK(second && !strcmp(second->weekday, "Thu"));
+	CHECK(second && !strcmp(second->icon_url, f.periods[2].icon_url));
+
 	obs.icon_url[0] = '\0';
-	CHECK(!regional_data(&obs, &f, &d));
-	obs = reading(10000, true);
+	CHECK(!regional_observation(&obs, &d.observation));
 	f.count = 2;
-	CHECK(!regional_data(&obs, &f, &d));
+	CHECK(!regional_forecast(&f, &d.forecast));
+	CHECK(d.observation.temperature == 71 && d.forecast.count == 2);
+
+	CHECK(!regional_drop_expired(&d.forecast, 99));
+	CHECK(regional_drop_expired(&d.forecast, 100));
+	CHECK(!regional_drop_expired(&d.forecast, 100));
+	CHECK_STR(d.forecast.periods[0].weekday, "Thu");
+	CHECK(!regional_period(&d, 2));
+	CHECK(regional_drop_expired(&d.forecast, 200));
+	CHECK(!regional_period(&d, 1));
+	CHECK(regional_period(&d, 0) == &d.observation);
 }
 
 int main(void)

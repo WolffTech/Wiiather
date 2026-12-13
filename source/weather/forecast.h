@@ -30,7 +30,7 @@ typedef struct {
 } Forecast;
 
 // Drops periods that ended at or before `now` (UTC), keeping order.
-void forecast_drop_expired(Forecast *f, time_t now);
+bool forecast_drop_expired(Forecast *f, time_t now);
 
 // "Thu" for an ISO 8601 timestamp's own calendar date, or "" if unparseable.
 void forecast_weekday(const char *iso_time, char out[4]);
@@ -60,6 +60,7 @@ typedef struct {
 	char weekday[4]; // of the daytime period
 	char icon_url[160]; // the daytime period's
 	int high, low;
+	time_t end;
 } TravelDay;
 
 // The first daytime period's high and the following night's low, skipping a
