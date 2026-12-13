@@ -34,7 +34,22 @@ in the style of The Weather Channel's 1990s local forecast.
   page and a reset option
 - Signed certificate authority updates, so HTTPS keeps working after release
 
-US locations only, since all data comes from the NWS.
+Wiiather supports US locations only.
+
+## Data Sources
+
+- The [National Weather Service](https://www.weather.gov/) (NWS) provides
+  observations, forecasts and weather alerts.
+- The [NOAA Storm Prediction Center](https://www.spc.noaa.gov/) provides
+  severe weather outlooks.
+- The [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) at
+  Iowa State University provides the radar images.
+- The [U.S. Census Bureau](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html)
+  provides ZIP Code Tabulation Area (ZCTA) coordinates for ZIP code lookup.
+
+In the United States, weather products created by the NWS and the Storm
+Prediction Center are in the public domain, as are the Census Bureau's ZCTA
+coordinates. Wiiather's presentation of the data is unofficial.
 
 ## Install
 
@@ -88,8 +103,10 @@ closes.
   Slow, a 12- or 24-hour clock and whether the bottom bar shows current
   conditions (alerts still show when it's off).
 - **About** shows the version, the location's coordinates, the date of the
-  certificate bundle in use and when the weather last updated. Its **Reset
-  Settings** option deletes `settings.ini` and asks for a location again.
+  certificate bundle in use and when the weather last updated. **Data
+  Sources** lists the [data providers](#data-sources) and shows the severe
+  weather warning. **Reset Settings** asks for confirmation before deleting
+  `settings.ini` and asking for a location again.
 
 The location is saved in `apps/wiiather/settings.ini`. To use exact
 coordinates instead, for example for a place without a ZIP code, edit the
