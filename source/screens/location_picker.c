@@ -8,8 +8,11 @@
 #include "screens.h"
 
 #define DIGIT_PITCH 48
-#define DIGITS_TOP 175
+#define DIGIT_CENTER_Y 194
+#define DIGIT_INK_CENTER 12
 #define ARROW_HALF 12
+#define ARROW_HEIGHT 14
+#define ARROW_OFFSET 26
 
 static const TextStyle prompt_style = { FONT_STAR4000_32, RGBA_WHITE, true, false, 0 };
 static const TextStyle digit_style = { FONT_STAR4000_LARGE_32, RGBA_WHITE, true, false, 0 };
@@ -55,15 +58,16 @@ void location_picker_draw(const LocationPicker *p)
 	header_draw("Location", NULL, false);
 	gfx_text(&prompt_style, 320, 110, ALIGN_CENTER, "Enter your ZIP code");
 
-	const f32 line = gfx_line_height(FONT_STAR4000_LARGE_32);
 	for (int i = 0; i < ZIP_DIGITS; i++) {
-		f32 x = 320 + (i - ZIP_DIGITS / 2) * DIGIT_PITCH;
+		f32 x = 320.5f + (i - ZIP_DIGITS / 2) * DIGIT_PITCH;
 		char digit[2] = { (char)('0' + p->entry.digits[i]), '\0' };
 		bool selected = i == p->entry.cursor;
-		gfx_text(selected ? &cursor_style : &digit_style, x, DIGITS_TOP, ALIGN_CENTER, digit);
+		gfx_text(selected ? &cursor_style : &digit_style, x, DIGIT_CENTER_Y - DIGIT_INK_CENTER, ALIGN_CENTER, digit);
 		if (selected) {
-			arrow(x, DIGITS_TOP - 22, DIGITS_TOP - 8);
-			arrow(x, DIGITS_TOP + line + 22, DIGITS_TOP + line + 8);
+			const f32 upper = DIGIT_CENTER_Y - ARROW_OFFSET;
+			const f32 lower = DIGIT_CENTER_Y + ARROW_OFFSET;
+			arrow(x, upper - ARROW_HEIGHT, upper);
+			arrow(x, lower + ARROW_HEIGHT, lower);
 		}
 	}
 
