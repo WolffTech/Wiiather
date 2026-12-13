@@ -90,8 +90,6 @@ static const char *const display_names[DISPLAY_COUNT] = {
 	[DISPLAY_RADAR] = "Local Radar",
 };
 
-typedef enum { ABOUT_VERSION, ABOUT_LOCATION, ABOUT_CERTIFICATES, ABOUT_WEATHER, ABOUT_RESET, ABOUT_ROWS } AboutRow;
-
 SettingsMenu settings_menu_make(void)
 {
 	return (SettingsMenu){ .page = PAGE_MAIN };
@@ -130,6 +128,7 @@ static void update_main(SettingsMenu *m, u32 pressed, const Config *config, Sett
 		m->page = PAGE_GENERAL;
 		break;
 	case MAIN_ABOUT:
+		m->reset_selected = false;
 		m->page = PAGE_ABOUT;
 		break;
 	case MAIN_ROWS:
@@ -301,10 +300,16 @@ SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config
 		update_general(m, pressed, config, &result);
 		break;
 	case PAGE_ABOUT:
-		if (pressed & WPAD_BUTTON_A)
-			m->page = PAGE_RESET;
-		else if (pressed & WPAD_BUTTON_B)
+		if (pressed & (WPAD_BUTTON_UP | WPAD_BUTTON_DOWN))
+			m->reset_selected = !m->reset_selected;
+		if (pressed & WPAD_BUTTON_B)
 			m->page = PAGE_MAIN;
+		else if (pressed & WPAD_BUTTON_A)
+			m->page = m->reset_selected ? PAGE_RESET : PAGE_DATA_SOURCES;
+		break;
+	case PAGE_DATA_SOURCES:
+		if (pressed & WPAD_BUTTON_B)
+			m->page = PAGE_ABOUT;
 		break;
 	case PAGE_RESET:
 		if (pressed & WPAD_BUTTON_A) {
@@ -347,9 +352,8 @@ static void pointer_draw(f32 x, f32 y, bool left)
 typedef enum { ROW_PLAIN, ROW_SELECTED, ROW_CHOICE, ROW_READ_ONLY } RowLook;
 
 // A label on the left and its value right-aligned; `value` may be NULL.
-static void row_draw(size_t index, RowLook look, const char *label, const char *value)
+static void row_draw_at(f32 top, RowLook look, const char *label, const char *value)
 {
-	f32 top = ROW_TOP + index * ROW_PITCH;
 	bool selected = look == ROW_SELECTED || look == ROW_CHOICE;
 	if (selected) {
 		GRRLIB_Rectangle(MAIN_LEFT, top - 8, MAIN_WIDTH, BAR_HEIGHT, RGBA_BAR, true);
@@ -371,6 +375,11 @@ static void row_draw(size_t index, RowLook look, const char *label, const char *
 		pointer_draw(right - gfx_text_width(value_style.font, value) - gap - POINTER_WIDTH, top + 5, true);
 	}
 	gfx_text(selected ? &value_selected_style : &value_style, right, top + 3, ALIGN_RIGHT, value);
+}
+
+static void row_draw(size_t index, RowLook look, const char *label, const char *value)
+{
+	row_draw_at(ROW_TOP + index * ROW_PITCH, look, label, value);
 }
 
 // "Grand Rapids, MI", or coordinates for a location set without a ZIP.
@@ -591,18 +600,18 @@ static void format_ca_date(u64 date, char *out, size_t out_len)
 		snprintf(out, out_len, "%s %u, %u", months[month - 1], day, year);
 }
 
-static void about_draw(const Config *config, const WeatherSnapshot *snap)
+static void about_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap)
 {
 	frame_draw("About", NULL, "A: Select  B: Back");
 	char value[48];
-	row_draw(ABOUT_VERSION, ROW_READ_ONLY, "Version", WIIATHER_VERSION);
+	row_draw_at(110, ROW_READ_ONLY, "Version", WIIATHER_VERSION);
 
 	snprintf(value, sizeof value, "%.2f%c %.2f%c", fabs(config->location.lat), config->location.lat < 0 ? 'S' : 'N',
 		fabs(config->location.lon), config->location.lon < 0 ? 'W' : 'E');
-	row_draw(ABOUT_LOCATION, ROW_READ_ONLY, "Location", value);
+	row_draw_at(158, ROW_READ_ONLY, "Location", value);
 
 	format_ca_date(snap->ca_date, value, sizeof value);
-	row_draw(ABOUT_CERTIFICATES, ROW_READ_ONLY, "Certificates", value);
+	row_draw_at(206, ROW_READ_ONLY, "Certificates", value);
 
 	// The RTC holds local time, as in header_draw.
 	if (snap->updated) {
@@ -612,9 +621,34 @@ static void about_draw(const Config *config, const WeatherSnapshot *snap)
 	} else {
 		snprintf(value, sizeof value, "-");
 	}
-	row_draw(ABOUT_WEATHER, ROW_READ_ONLY, "Weather Data", value);
+	row_draw_at(254, ROW_READ_ONLY, "Weather Data", value);
 
-	row_draw(ABOUT_RESET, ROW_SELECTED, "Reset Settings", NULL);
+	row_draw_at(302, m->reset_selected ? ROW_PLAIN : ROW_SELECTED, "Data Sources", ">");
+	row_draw_at(350, m->reset_selected ? ROW_SELECTED : ROW_PLAIN, "Reset Settings", NULL);
+}
+
+static void data_source_draw(f32 top, const char *label, const char *provider)
+{
+	gfx_text(&check_selected_style, CHECK_LEFT, top, ALIGN_LEFT, label);
+	gfx_text(&check_style, VALUE_RIGHT, top, ALIGN_RIGHT, provider);
+}
+
+static void data_sources_draw(void)
+{
+	frame_draw("Data Sources", NULL, "B: Back");
+	data_source_draw(98, "Weather", "National Weather Service (NWS)");
+	data_source_draw(123, "Outlooks", "NOAA Storm Prediction Center");
+	data_source_draw(148, "Radar", "Iowa Environmental Mesonet");
+	gfx_text(&check_style, VALUE_RIGHT, 173, ALIGN_RIGHT, "at Iowa State University");
+	data_source_draw(198, "ZCTA coordinates", "U.S. Census Bureau");
+
+	gfx_text(&check_style, 320, 232, ALIGN_CENTER, "The federal data is in the public domain.");
+	gfx_text(&check_style, 320, 257, ALIGN_CENTER, "Wiiather's presentation is unofficial.");
+
+	gfx_text(&check_selected_style, 320, 291, ALIGN_CENTER, "Do not rely on Wiiather in life-threatening");
+	gfx_text(&check_selected_style, 320, 316, ALIGN_CENTER, "weather situations. Its data can be");
+	gfx_text(&check_selected_style, 320, 341, ALIGN_CENTER, "incomplete or out of date. Use NOAA Weather");
+	gfx_text(&check_selected_style, 320, 366, ALIGN_CENTER, "Radio or official NWS channels for alerts.");
 }
 
 static void reset_draw(void)
@@ -648,7 +682,10 @@ void settings_menu_draw(const SettingsMenu *m, const Config *config, const Weath
 		general_draw(m, config);
 		break;
 	case PAGE_ABOUT:
-		about_draw(config, snap);
+		about_draw(m, config, snap);
+		break;
+	case PAGE_DATA_SOURCES:
+		data_sources_draw();
 		break;
 	case PAGE_RESET:
 		reset_draw();
