@@ -217,17 +217,19 @@ static bool buffer_reserve(Buffer *b, size_t extra)
 	return true;
 }
 
-static bool tls_exchange(const Url *url, const char *accept, bool verify, Buffer *raw, char *err, size_t err_len)
+typedef enum { EXCHANGE_OK, EXCHANGE_ERROR, CONNECTION_FAILED } ExchangeResult;
+
+static ExchangeResult tls_exchange(const Url *url, const char *accept, bool verify, Buffer *raw, char *err, size_t err_len)
 {
 	s32 sock = tcp_connect(url, err, err_len);
 	if (sock < 0)
-		return false;
+		return CONNECTION_FAILED;
 
 	mbedtls_ssl_context ssl;
 	mbedtls_ssl_config conf;
 	mbedtls_ssl_init(&ssl);
 	mbedtls_ssl_config_init(&conf);
-	bool ok = false;
+	ExchangeResult result = EXCHANGE_ERROR;
 	int ret;
 
 	if ((ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
@@ -250,12 +252,15 @@ static bool tls_exchange(const Url *url, const char *accept, bool verify, Buffer
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
 		uint32_t flags = verify ? mbedtls_ssl_get_verify_result(&ssl) : 0;
+		if (flags == UINT32_MAX)
+			flags = 0;
 		if (flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) {
 			set_err(err, err_len, "%s certificate date invalid. Check the Wii clock.", url->host);
 		} else if (flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
 			trust_failed = true;
 			set_err(err, err_len, "Can't verify %s. Wiiather may need updating.", url->host);
 		} else {
+			result = CONNECTION_FAILED;
 			set_tls_err(err, err_len, "TLS handshake", ret);
 		}
 		goto done;
@@ -279,6 +284,7 @@ static bool tls_exchange(const Url *url, const char *accept, bool verify, Buffer
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
 		if (ret < 0) {
+			result = CONNECTION_FAILED;
 			set_tls_err(err, err_len, "TLS write", ret);
 			goto done;
 		}
@@ -304,18 +310,19 @@ static bool tls_exchange(const Url *url, const char *accept, bool verify, Buffer
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE ||
 		    ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
 			continue;
+		result = CONNECTION_FAILED;
 		set_tls_err(err, err_len, "TLS read", ret);
 		goto done;
 	}
 	raw->data[raw->len] = '\0';
 	mbedtls_ssl_close_notify(&ssl);
-	ok = true;
+	result = EXCHANGE_OK;
 
 done:
 	mbedtls_ssl_free(&ssl);
 	mbedtls_ssl_config_free(&conf);
 	net_close(sock);
-	return ok;
+	return result;
 }
 
 // Finds a header value in the header block. Returns its length, or -1.
@@ -360,13 +367,13 @@ static long dechunk(char *body, size_t len)
 	return dst - body;
 }
 
-static bool parse_response(Buffer *raw, HttpResponse *out, char *location, size_t location_len, char *err,
+static ExchangeResult parse_response(Buffer *raw, HttpResponse *out, char *location, size_t location_len, char *err,
 	size_t err_len)
 {
 	char *body = strstr(raw->data, "\r\n\r\n");
 	if (!body || sscanf(raw->data, "HTTP/%*s %d", &out->status) != 1) {
 		set_err(err, err_len, "malformed HTTP response");
-		return false;
+		return CONNECTION_FAILED;
 	}
 	body[2] = '\0'; // terminate the header block after the last header's CRLF
 	const char *headers = raw->data;
@@ -392,7 +399,7 @@ static bool parse_response(Buffer *raw, HttpResponse *out, char *location, size_
 		long decoded = dechunk(body, body_len);
 		if (decoded < 0) {
 			set_err(err, err_len, "malformed chunked body");
-			return false;
+			return CONNECTION_FAILED;
 		}
 		body_len = decoded;
 	}
@@ -401,11 +408,11 @@ static bool parse_response(Buffer *raw, HttpResponse *out, char *location, size_
 	out->body = malloc(body_len + 1);
 	if (!out->body) {
 		set_err(err, err_len, "out of memory");
-		return false;
+		return EXCHANGE_ERROR;
 	}
 	memcpy(out->body, body, body_len);
 	out->body[body_len] = '\0';
-	return true;
+	return EXCHANGE_OK;
 }
 
 static bool get(const char *url_str, const char *accept, bool verify, HttpResponse *out, char *err, size_t err_len)
@@ -430,19 +437,23 @@ static bool get(const char *url_str, const char *accept, bool verify, HttpRespon
 		HttpLookup lookup = http_cache_lookup(provider, current, accept, ticks_to_secs(gettime()), out);
 		if (lookup == HTTP_CACHE_HIT)
 			return true;
-		if (lookup == HTTP_RATE_LIMITED) {
-			set_err(err, err_len, "HTTP 429 from %s. Try again later.", url.host);
+		if (lookup == HTTP_COOLDOWN) {
+			set_err(err, err_len, "Waiting to retry %s.", url.host);
 			return false;
 		}
 
 		Buffer raw = { 0 };
 		char location[512];
-		bool ok = tls_exchange(&url, accept, verify, &raw, err, err_len) &&
-			  parse_response(&raw, out, location, sizeof location, err, err_len);
-		if (ok)
-			http_cache_record(provider, current, accept, ticks_to_secs(gettime()), raw.data, out);
+		ExchangeResult result = tls_exchange(&url, accept, verify, &raw, err, err_len);
+		if (result == EXCHANGE_OK)
+			result = parse_response(&raw, out, location, sizeof location, err, err_len);
+		uint64_t now = ticks_to_secs(gettime());
+		if (result == EXCHANGE_OK)
+			http_cache_record(provider, current, accept, now, raw.data, out);
+		else if (result == CONNECTION_FAILED)
+			http_provider_failure(provider, now);
 		free(raw.data);
-		if (!ok)
+		if (result != EXCHANGE_OK)
 			return false;
 		if (out->date) {
 			last_date = out->date;
@@ -465,6 +476,11 @@ static bool get(const char *url_str, const char *accept, bool verify, HttpRespon
 bool https_get(const char *url, const char *accept, HttpResponse *out, char *err, size_t err_len)
 {
 	return get(url, accept, true, out, err, err_len);
+}
+
+bool https_host_cooling_down(const char *host)
+{
+	return http_provider_cooling_down(http_provider(host, true), ticks_to_secs(gettime()));
 }
 
 bool https_get_unverified(const char *url, const char *accept, HttpResponse *out, char *err, size_t err_len)

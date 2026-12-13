@@ -71,11 +71,20 @@ static void test_skipped(void)
 		record(URL, 200, 200, fields[i]);
 		assert(http_cache_lookup(nws, URL, ACCEPT, 200, &hit) == HTTP_CACHE_MISS);
 	}
-	record(URL, 200, 503, "Cache-Control: max-age=120");
+	record(URL, 200, 404, "Cache-Control: max-age=120");
 	assert(http_cache_lookup(nws, URL, ACCEPT, 200, &hit) == HTTP_CACHE_MISS);
 }
 
-static void test_cooldown(void)
+static void assert_retry_at(uint64_t retry_at)
+{
+	HttpResponse hit;
+	assert(http_provider_cooling_down(nws, retry_at - 1));
+	assert(http_cache_lookup(nws, OTHER, ACCEPT, retry_at - 1, &hit) == HTTP_COOLDOWN);
+	assert(!http_provider_cooling_down(nws, retry_at));
+	assert(http_cache_lookup(nws, OTHER, ACCEPT, retry_at, &hit) == HTTP_CACHE_MISS);
+}
+
+static void test_rate_limit(void)
 {
 	HttpProvider *other = http_provider("forecast.weather.gov", true);
 	assert(other && other != nws);
@@ -85,21 +94,60 @@ static void test_cooldown(void)
 	assert(http_cache_lookup(nws, URL, ACCEPT, 301, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
 	assert(http_cache_lookup(other, "https://forecast.weather.gov/", ACCEPT, 301, &hit) == HTTP_CACHE_MISS);
-	assert(http_cache_lookup(nws, OTHER, ACCEPT, 324, &hit) == HTTP_RATE_LIMITED);
-	assert(http_cache_lookup(nws, OTHER, ACCEPT, 325, &hit) == HTTP_CACHE_MISS);
+	assert_retry_at(325);
 
 	record(OTHER, 400, 429, "retry-after: Wed, 14 Oct 2026 16:50:00 GMT");
-	assert(http_cache_lookup(nws, URL, ACCEPT, 432, &hit) == HTTP_RATE_LIMITED);
-	assert(http_cache_lookup(nws, URL, ACCEPT, 433, &hit) == HTTP_CACHE_MISS);
+	assert_retry_at(433);
 	record(OTHER, 500, 429, "Retry-After: -1");
-	assert(http_cache_lookup(nws, URL, ACCEPT, 559, &hit) == HTTP_RATE_LIMITED);
-	assert(http_cache_lookup(nws, URL, ACCEPT, 560, &hit) == HTTP_CACHE_MISS);
+	assert_retry_at(560);
 	record(OTHER, 600, 429, "");
-	assert(http_cache_lookup(nws, URL, ACCEPT, 659, &hit) == HTTP_RATE_LIMITED);
-	assert(http_cache_lookup(nws, URL, ACCEPT, 660, &hit) == HTTP_CACHE_MISS);
+	assert_retry_at(660);
 	record(OTHER, 660, 429, "Retry-After: 99999999999999999999999");
-	assert(http_cache_lookup(nws, URL, ACCEPT, 719, &hit) == HTTP_RATE_LIMITED);
-	assert(http_cache_lookup(nws, URL, ACCEPT, 720, &hit) == HTTP_CACHE_MISS);
+	assert_retry_at(720);
+}
+
+static void test_backoff(void)
+{
+	HttpProvider *other = http_provider("forecast.weather.gov", true);
+	record(URL, 4500, 200, "Cache-Control: max-age=120");
+	record(OTHER, 4500, 503, "Cache-Control: max-age=120\r\nRetry-After: 5");
+	assert(http_provider_cooling_down(nws, 4500));
+	assert(!http_provider_cooling_down(other, 4500));
+	HttpResponse hit;
+	assert(http_cache_lookup(nws, URL, ACCEPT, 4501, &hit) == HTTP_CACHE_HIT);
+	free(hit.body);
+	assert_retry_at(4560);
+
+	http_provider_failure(nws, 4560);
+	http_provider_failure(other, 4560);
+	assert(http_provider_cooling_down(other, 4619));
+	assert(!http_provider_cooling_down(other, 4620));
+	assert_retry_at(4680);
+	record(OTHER, 4680, 500, "");
+	assert_retry_at(4920);
+	record(OTHER, 4920, 599, "");
+	assert_retry_at(5400);
+	http_provider_failure(nws, 5400);
+	assert_retry_at(6300);
+	record(OTHER, 6300, 502, "");
+	assert_retry_at(7200);
+
+	record(OTHER, 7200, 200, "Cache-Control: no-store");
+	http_provider_failure(nws, 7200);
+	assert_retry_at(7260);
+}
+
+static void test_server_retry_after(void)
+{
+	record(URL, 7300, 200, "");
+	record(OTHER, 7300, 503, "Retry-After: 1200");
+	assert_retry_at(8500);
+	record(OTHER, 8500, 502, "Retry-After: Wed, 14 Oct 2026 17:00:00 GMT\r\nAge: 33");
+	assert_retry_at(9100);
+	record(OTHER, 9100, 504, "Retry-After: invalid");
+	assert_retry_at(9340);
+	record(OTHER, 9340, 429, "Retry-After: 25");
+	assert_retry_at(9365);
 }
 
 static void test_spc(void)
@@ -115,7 +163,7 @@ static void test_spc(void)
 	response.status = 429;
 	char retry[] = "Retry-After: 600";
 	http_cache_record(spc, url, ACCEPT, 200, retry, &response);
-	assert(http_cache_lookup(spc, url, ACCEPT, 500, &hit) == HTTP_RATE_LIMITED);
+	assert(http_cache_lookup(spc, url, ACCEPT, 500, &hit) == HTTP_COOLDOWN);
 	assert(http_cache_lookup(spc, url, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
 }
 
@@ -151,9 +199,11 @@ int main(void)
 	assert(utc_parse_http_date("Wed, 14 Oct 2026 16:49:27 GMT", &date));
 	test_hits();
 	test_skipped();
-	test_cooldown();
+	test_rate_limit();
 	test_spc();
 	test_bounds();
+	test_backoff();
+	test_server_retry_after();
 	puts("all tests passed");
 	return 0;
 }

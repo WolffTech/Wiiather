@@ -12,10 +12,12 @@
 #define MAX_FRESHNESS 3600
 #define MAX_RESPONSE_AGE 86400
 #define DEFAULT_RETRY 60
+#define MAX_BACKOFF 900
 
 struct HttpProvider {
 	const char *host;
 	uint64_t retry_at;
+	unsigned backoff;
 	bool skip_cache;
 };
 
@@ -33,6 +35,20 @@ HttpProvider *http_provider(const char *host, bool verified)
 		if (strcasecmp(host, providers[i].host) == 0)
 			return &providers[i];
 	return NULL;
+}
+
+bool http_provider_cooling_down(const HttpProvider *provider, uint64_t now)
+{
+	return provider && now < provider->retry_at;
+}
+
+void http_provider_failure(HttpProvider *provider, uint64_t now)
+{
+	if (!provider)
+		return;
+	unsigned delay = provider->backoff ? provider->backoff * 2 : DEFAULT_RETRY;
+	provider->backoff = delay < MAX_BACKOFF ? delay : MAX_BACKOFF;
+	provider->retry_at = now + provider->backoff;
 }
 
 typedef struct {
@@ -76,7 +92,7 @@ HttpLookup http_cache_lookup(HttpProvider *provider, const char *url, const char
 			.date = e->date ? e->date + (time_t)(now - e->stored) : 0 };
 		return HTTP_CACHE_HIT;
 	}
-	return now < provider->retry_at ? HTTP_RATE_LIMITED : HTTP_CACHE_MISS;
+	return http_provider_cooling_down(provider, now) ? HTTP_COOLDOWN : HTTP_CACHE_MISS;
 }
 
 static char *trim(char *s)
@@ -136,7 +152,14 @@ static time_t retry_delay(const char *value, time_t date)
 void http_cache_record(HttpProvider *provider, const char *url, const char *accept, uint64_t now, char *headers,
 	HttpResponse *response)
 {
-	if (!provider || (response->status != 200 && response->status != 429))
+	if (!provider)
+		return;
+	bool server_error = response->status >= 500 && response->status < 600;
+	if (response->status >= 200 && response->status < 400) {
+		provider->backoff = 0;
+		provider->retry_at = 0;
+	}
+	if (response->status != 200 && response->status != 429 && !server_error)
 		return;
 
 	long max_age = -1, age = 0;
@@ -172,6 +195,13 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 		response->date += age;
 	if (response->status == 429) {
 		provider->retry_at = now + retry_delay(retry, response->date);
+		return;
+	}
+	if (server_error) {
+		http_provider_failure(provider, now);
+		uint64_t retry_at = now + retry_delay(retry, response->date);
+		if (retry_at > provider->retry_at)
+			provider->retry_at = retry_at;
 		return;
 	}
 
