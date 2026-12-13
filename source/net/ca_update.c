@@ -10,6 +10,7 @@
 #include "ca_bundle.h"
 #include "cacert_pem.h"
 #include "https.h"
+#include "util/file_write.h"
 
 // Overridable for testing against a local server.
 #ifndef CA_BASE_URL
@@ -63,20 +64,6 @@ static char *read_file(const char *path, size_t max, size_t *len)
 	return data;
 }
 
-static bool write_file(const char *path, const void *data, size_t len)
-{
-	char tmp[sizeof bundle_path + 4];
-	snprintf(tmp, sizeof tmp, "%s.tmp", path);
-	FILE *f = fopen(tmp, "wb");
-	if (!f)
-		return false;
-	bool ok = fwrite(data, 1, len, f) == len;
-	ok = fclose(f) == 0 && ok;
-	// libfat's rename won't replace an existing file.
-	remove(path);
-	return ok && rename(tmp, path) == 0;
-}
-
 // Installs a signed bundle at least as new as the current one. Equal dates
 // only record the signature, since the certificates are the same.
 static bool install(const char *pem, size_t len, const void *sig, size_t sig_len, bool *newer)
@@ -100,10 +87,18 @@ static bool install(const char *pem, size_t len, const void *sig, size_t sig_len
 
 void ca_update_init(const char *dir)
 {
-	snprintf(bundle_path, sizeof bundle_path, "%s/cacert.pem", dir);
-	snprintf(sig_path, sizeof sig_path, "%s/cacert.pem.sig", dir);
+	int bundle_len = snprintf(bundle_path, sizeof bundle_path, "%s/cacert.pem", dir);
+	int sig_path_len = snprintf(sig_path, sizeof sig_path, "%s/cacert.pem.sig", dir);
+	bool paths_ok = bundle_len > 0 && (size_t)bundle_len < sizeof bundle_path &&
+			sig_path_len > 0 && (size_t)sig_path_len < sizeof sig_path;
+	if (!paths_ok) {
+		bundle_path[0] = '\0';
+		sig_path[0] = '\0';
+	}
 	if (!ca_bundle_date((const char *)cacert_pem, cacert_pem_size, &installed_date))
 		installed_date = 0;
+	if (!paths_ok)
+		return;
 
 	size_t len, sig_len;
 	char *pem = read_file(bundle_path, MAX_BUNDLE, &len);
@@ -134,8 +129,7 @@ bool ca_update_check(bool unverified)
 	if (changed && get(CA_BASE_URL "cacert.pem", "*/*", &pem, err, sizeof err) && pem.status == 200 &&
 	    pem.len < MAX_BUNDLE && install(pem.body, pem.len, sig.body, sig.len, &newer)) {
 		// A failed save keeps the new bundle until the app exits.
-		if (write_file(bundle_path, pem.body, pem.len))
-			write_file(sig_path, sig.body, sig.len);
+		file_write_pair(bundle_path, pem.body, pem.len, sig_path, sig.body, sig.len);
 	}
 	http_response_free(&sig);
 	http_response_free(&pem);
