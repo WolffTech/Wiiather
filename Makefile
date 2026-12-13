@@ -6,7 +6,9 @@
 export DEVKITPRO ?= /opt/devkitpro
 export DEVKITPPC ?= $(DEVKITPRO)/devkitPPC
 
+ifneq ($(MAKECMDGOALS),validate-grids)
 include $(DEVKITPPC)/wii_rules
+endif
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -75,7 +77,7 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
 
 export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-.PHONY: $(BUILD) clean run dist test
+.PHONY: $(BUILD) clean run dist test validate-grids
 
 #---------------------------------------------------------------------------------
 $(BUILD):
@@ -99,6 +101,11 @@ TESTS		:=	$(patsubst tests/%.c,$(BUILD)/host/%,$(wildcard tests/test_*.c))
 
 test: $(TESTS)
 	@for t in $(TESTS); do echo $$t; $$t || exit 1; done
+	python3 -m unittest discover -s tests -p 'test_*.py'
+
+WS4KP ?= ../ws4kp
+validate-grids:
+	python3 tools/validate_grids.py "$(WS4KP)"
 
 $(BUILD)/host/test_home: source/weather/home.c
 
