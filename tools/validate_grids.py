@@ -74,8 +74,10 @@ def validate(points):
             failures += len(cities)
             names = ", ".join(label for label, _ in cities)
             print(f"Failed {names} ({point}): {error}", flush=True)
-            if isinstance(error, HTTPError) and error.code != 429 and error.code < 500:
-                continue
+            if isinstance(error, HTTPError):
+                error.close()
+                if error.code != 429 and error.code < 500:
+                    continue
             if isinstance(error, (OSError, HTTPException)):
                 print(f"Stopping with {len(points) - i - 1} coordinates unchecked.")
                 return 1
