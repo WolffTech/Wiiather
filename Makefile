@@ -90,7 +90,7 @@ clean:
 #---------------------------------------------------------------------------------
 # Host-side tests for the platform-independent logic.
 HOST_CC		?=	cc
-TEST_LIB	:=	source/weather/obs.c source/weather/forecast.c source/util/utc.c source/util/scroll_timing.c source/util/rotation.c
+TEST_LIB	:=	source/weather/obs.c source/weather/forecast.c source/util/utc.c source/util/scroll_timing.c source/util/rotation.c source/util/file_write.c
 TEST_LIB	+=	source/weather/latest_obs.c source/weather/sun_moon.c source/weather/alerts.c source/weather/hourly.c
 TEST_LIB	+=	source/net/ca_bundle.c source/config.c source/weather/location.c source/gen/stations_gen.c source/gen/zips_gen.c
 TEST_LIB	+=	source/weather/regional.c source/gen/regional_cities_gen.c
