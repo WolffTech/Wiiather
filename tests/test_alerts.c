@@ -25,15 +25,20 @@ static Alert alert(const char *id, const char *event, const char *severity, bool
 
 static Alerts alerts;
 
+static void add_alert(const char *id, const char *event, const char *severity, bool immediate)
+{
+	Alert a = alert(id, event, severity, immediate);
+	alerts_consider(&alerts, &a, 100);
+}
+
 static void test_select(void)
 {
-	alerts = (Alerts){ .count = 5 };
-	alerts.alerts[0] = alert("a", "Flood Advisory", "Minor", false);
-	alerts.alerts[1] = alert("b", "Flood Warning", "Severe", false);
-	alerts.alerts[2] = alert("c", "Air Quality Alert", "Unknown", false);
-	alerts.alerts[3] = alert("d", "Flood Watch", "Severe", false);
-	alerts.alerts[4] = alert("e", "Extreme Heat Warning", "Extreme", false);
-	alerts_select(&alerts);
+	alerts.count = 0;
+	add_alert("a", "Flood Advisory", "Minor", false);
+	add_alert("b", "Flood Warning", "Severe", false);
+	add_alert("c", "Air Quality Alert", "Unknown", false);
+	add_alert("d", "Flood Watch", "Severe", false);
+	add_alert("e", "Extreme Heat Warning", "Extreme", false);
 	// Most severe first, ties in API order, "Unknown" dropped.
 	CHECK(alerts.count == 4);
 	CHECK_STR(alerts.alerts[0].id, "e");
@@ -42,32 +47,73 @@ static void test_select(void)
 	CHECK_STR(alerts.alerts[3].id, "a");
 
 	// Specific warnings outrank their severity level.
-	alerts = (Alerts){ .count = 3 };
-	alerts.alerts[0] = alert("a", "Severe Thunderstorm Warning", "Severe", false);
-	alerts.alerts[1] = alert("b", "Tornado Warning", "Severe", false);
-	alerts.alerts[2] = alert("c", "Flood Warning", "Severe", false);
-	alerts_select(&alerts);
+	alerts.count = 0;
+	add_alert("a", "Severe Thunderstorm Warning", "Severe", false);
+	add_alert("b", "Tornado Warning", "Severe", false);
+	add_alert("c", "Flood Warning", "Severe", false);
 	CHECK_STR(alerts.alerts[0].id, "b");
 	CHECK_STR(alerts.alerts[1].id, "a");
 	CHECK_STR(alerts.alerts[2].id, "c");
 
 	// Any immediate alert hides the rest.
-	alerts = (Alerts){ .count = 3 };
-	alerts.alerts[0] = alert("a", "Flood Watch", "Severe", false);
-	alerts.alerts[1] = alert("b", "Flash Flood Warning", "Severe", true);
-	alerts.alerts[2] = alert("c", "Special Weather Statement", "Moderate", true);
-	alerts_select(&alerts);
+	alerts.count = 0;
+	add_alert("a", "Flood Watch", "Severe", false);
+	add_alert("b", "Flash Flood Warning", "Severe", true);
+	add_alert("c", "Special Weather Statement", "Moderate", true);
 	CHECK(alerts.count == 2);
 	CHECK_STR(alerts.alerts[0].id, "b");
 	CHECK_STR(alerts.alerts[1].id, "c");
 
 	// An immediate alert that is never shown doesn't hide the others.
-	alerts = (Alerts){ .count = 2 };
-	alerts.alerts[0] = alert("a", "Flood Watch", "Severe", false);
-	alerts.alerts[1] = alert("b", "Test Message", "Unknown", true);
-	alerts_select(&alerts);
+	alerts.count = 0;
+	add_alert("a", "Flood Watch", "Severe", false);
+	add_alert("b", "Test Message", "Unknown", true);
 	CHECK(alerts.count == 1);
 	CHECK_STR(alerts.alerts[0].id, "a");
+}
+
+static void test_late_warnings(void)
+{
+	alerts.count = 0;
+	add_alert("a", "Flood Warning", "Severe", false);
+	add_alert("b", "Flood Warning", "Severe", false);
+	add_alert("c", "Flood Warning", "Severe", false);
+	add_alert("d", "Flood Warning", "Severe", false);
+	add_alert("e", "Flood Warning", "Severe", false);
+	add_alert("f", "Flood Warning", "Severe", false);
+	CHECK(alerts.count == 5);
+	CHECK_STR(alerts.alerts[4].id, "e");
+
+	add_alert("g", "Severe Thunderstorm Warning", "Severe", false);
+	add_alert("h", "Tornado Warning", "Severe", false);
+	add_alert("i", "Hurricane Warning", "Severe", false);
+	add_alert("j", "Extreme Heat Warning", "Extreme", false);
+	CHECK(alerts.count == 5);
+	CHECK_STR(alerts.alerts[0].id, "j");
+	CHECK_STR(alerts.alerts[1].id, "h");
+	CHECK_STR(alerts.alerts[2].id, "i");
+	CHECK_STR(alerts.alerts[3].id, "g");
+	CHECK_STR(alerts.alerts[4].id, "a");
+}
+
+static void test_late_immediate(void)
+{
+	alerts.count = 0;
+	for (size_t i = 0; i < ALERTS_MAX; i++)
+		add_alert("a", "Extreme Heat Warning", "Extreme", false);
+	add_alert("b", "Test Message", "Unknown", true);
+	Alert expired = alert("c", "Tornado Warning", "Extreme", true);
+	expired.expires = 100;
+	alerts_consider(&alerts, &expired, 100);
+	CHECK(alerts.count == ALERTS_MAX);
+	CHECK_STR(alerts.alerts[0].id, "a");
+
+	add_alert("d", "Flood Advisory", "Minor", true);
+	add_alert("e", "Tornado Warning", "Extreme", false);
+	add_alert("f", "Flash Flood Warning", "Severe", true);
+	CHECK(alerts.count == 2);
+	CHECK_STR(alerts.alerts[0].id, "f");
+	CHECK_STR(alerts.alerts[1].id, "d");
 }
 
 static void test_expired(void)
@@ -150,6 +196,8 @@ static void test_timing(void)
 int main(void)
 {
 	test_select();
+	test_late_warnings();
+	test_late_immediate();
 	test_expired();
 	test_text();
 	test_viewed();

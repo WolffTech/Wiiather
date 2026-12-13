@@ -8,7 +8,7 @@
 
 #include "util/scroll_timing.h"
 
-#define ALERTS_MAX 5 // ws4kp only considers the first five alerts
+#define ALERTS_MAX 5
 #define ALERT_ID_MAX 128
 #define ALERT_EVENT_MAX 64
 #define ALERT_DESCRIPTION_MAX 4096 // longer descriptions are truncated
@@ -41,10 +41,10 @@ AlertSeverity alert_severity(const char *name);
 // become ASCII; other characters outside Latin-1 become '?'.
 void alert_copy_text(char *dst, size_t dst_len, const char *utf8);
 
-// ws4kp's ordering and filtering of the API's first ALERTS_MAX alerts: most
+// ws4kp's ordering and filtering, keeping up to ALERTS_MAX active alerts: most
 // severe first (stable), "Unknown" severity dropped, and only "Immediate"
 // alerts kept when there are any.
-void alerts_select(Alerts *a);
+void alerts_consider(Alerts *a, const Alert *candidate, time_t now);
 
 // Drops alerts that expired at or before `now` (UTC), keeping order.
 // Returns whether any were dropped.
