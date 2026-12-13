@@ -42,8 +42,6 @@ int main(int argc, char **argv)
 	snprintf(music_dir, sizeof music_dir, "%s/music", config.dir);
 	music_start(music_dir, &config);
 	header_set_clock_24h(config.clock_24h);
-	if (!config.has_location && config.locate_by_ip)
-		weather_request_zip_guess();
 
 	u64 start = gettime();
 	static WeatherSnapshot snap;
@@ -84,7 +82,7 @@ int main(int argc, char **argv)
 
 		if (picking) {
 			Location chosen;
-			PickerResult result = location_picker_update(&picker, pressed, settings_zip_guess(&config, &snap), &chosen);
+			PickerResult result = location_picker_update(&picker, pressed, &chosen);
 			if (result == PICKER_CHOSEN) {
 				config.location = chosen;
 				config.has_location = true;
@@ -98,13 +96,13 @@ int main(int argc, char **argv)
 			picking = result == PICKER_OPEN;
 			// Also hold the picker on screen for the frame a ZIP is chosen,
 			// while `data` still holds the old location.
-			location_picker_draw(&picker, settings_zip_guess(&config, &snap));
+			location_picker_draw(&picker);
 			gfx_present();
 			continue;
 		}
 
 		if (in_menu) {
-			SettingsResult result = settings_menu_update(&menu, pressed, &config, &snap);
+			SettingsResult result = settings_menu_update(&menu, pressed, &config);
 			menu_changes |= result.changed;
 			if (result.changed & SETTINGS_LOCATION) {
 				weather_set_location(&config.location);
@@ -122,8 +120,6 @@ int main(int argc, char **argv)
 					// chosen saves a new one.
 					picker = location_picker_make(NULL);
 					picking = true;
-					if (config.locate_by_ip)
-						weather_request_zip_guess();
 					music_configure(&config);
 				} else if (menu_changes) {
 					config_save(&config);

@@ -67,6 +67,32 @@ static void test_save(void)
 	CHECK_NEAR(loaded.location.lon, c.location.lon);
 }
 
+static void test_legacy_settings(void)
+{
+	Config c;
+	write_settings("lat=38.8951\nlocate_by_ip=on\nlon=-77.0364\nunits=metric\n");
+	config_load(boot, &c);
+	CHECK(c.has_location && c.location.zip == 0);
+	CHECK(config_save(&c));
+
+	Config loaded;
+	config_load(boot, &loaded);
+	CHECK(loaded.has_location && loaded.location.zip == 0);
+	CHECK_NEAR(loaded.location.lat, 38.8951);
+	CHECK_NEAR(loaded.location.lon, -77.0364);
+	CHECK(loaded.units == UNITS_METRIC);
+
+	char path[128], line[160];
+	snprintf(path, sizeof path, "%s/settings.ini", dir);
+	FILE *f = fopen(path, "r");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	while (fgets(line, sizeof line, f))
+		CHECK(strstr(line, "locate_by_ip=") == NULL);
+	fclose(f);
+}
+
 static void test_displays(void)
 {
 	Config c;
@@ -134,19 +160,19 @@ static void test_general(void)
 	Config c;
 	write_settings("zip=73069\n");
 	config_load(boot, &c);
-	CHECK(c.units == UNITS_US && c.speed == SPEED_NORMAL && !c.clock_24h && c.bottom_bar && c.locate_by_ip);
+	CHECK(c.units == UNITS_US && c.speed == SPEED_NORMAL && !c.clock_24h && c.bottom_bar);
 	CHECK(config_speed_percent(c.speed) == 100);
 
-	write_settings("units=metric\nspeed=very_slow\nclock=24\nbottom_bar=off\nlocate_by_ip=off\n");
+	write_settings("units=metric\nspeed=very_slow\nclock=24\nbottom_bar=off\n");
 	config_load(boot, &c);
-	CHECK(c.units == UNITS_METRIC && c.speed == SPEED_VERY_SLOW && c.clock_24h && !c.bottom_bar && !c.locate_by_ip);
+	CHECK(c.units == UNITS_METRIC && c.speed == SPEED_VERY_SLOW && c.clock_24h && !c.bottom_bar);
 	CHECK(config_speed_percent(SPEED_VERY_FAST) == 50 && config_speed_percent(SPEED_VERY_SLOW) == 150);
 
 	c.speed = SPEED_FAST;
 	CHECK(config_save(&c));
 	Config loaded;
 	config_load(boot, &loaded);
-	CHECK(loaded.units == UNITS_METRIC && loaded.speed == SPEED_FAST && loaded.clock_24h && !loaded.bottom_bar && !loaded.locate_by_ip);
+	CHECK(loaded.units == UNITS_METRIC && loaded.speed == SPEED_FAST && loaded.clock_24h && !loaded.bottom_bar);
 }
 
 static void test_reset(void)
@@ -173,6 +199,7 @@ int main(void)
 	test_load();
 	test_save();
 	test_reset();
+	test_legacy_settings();
 	test_displays();
 	test_music();
 	test_general();

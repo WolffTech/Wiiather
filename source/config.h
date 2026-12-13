@@ -44,7 +44,6 @@ typedef struct {
 	Speed speed;
 	bool clock_24h;
 	bool bottom_bar; // the conditions lines; hazard crawls show regardless
-	bool locate_by_ip; // suggest a ZIP code from the public IP address
 	char dir[256]; // the app's folder, which holds settings.ini and music/
 } Config;
 

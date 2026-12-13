@@ -35,11 +35,7 @@ typedef struct {
 
 SettingsMenu settings_menu_make(void);
 
-// The ZIP code guess for a location picker to offer, which is none with
-// Locate by IP off.
-const ZipGuess *settings_zip_guess(const Config *config, const WeatherSnapshot *snap);
-
 // Applies this frame's button presses to the menu and `config`.
-SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config, const WeatherSnapshot *snap);
+SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config);
 
 void settings_menu_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap);

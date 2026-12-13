@@ -27,7 +27,7 @@ in the style of The Weather Channel's 1990s local forecast.
   Center's severe weather outlook and the local radar, rotating like the
   original
 - A scrolling bottom bar with conditions and active NWS hazard alerts
-- ZIP code lookup, with a suggestion based on the Wii's public IP address
+- ZIP code lookup with a preview of the nearest city
 - Optional background music from your own MP3s
 - A settings menu for the location, which displays rotate, the music,
   US or metric units, the rotation speed, the clock and more, with an About
@@ -59,12 +59,10 @@ work well.
 
 ## Getting started
 
-On first launch, Wiiather asks for a ZIP code. It suggests one based on the
-Wii's public IP address, looked up with [ipinfo.io](https://ipinfo.io), which
-sees that address. The settings menu's General page can turn this off.
-Change digits with the D-pad's up and down, move between
-them with left and right, and press A to save. If you've changed the digits,
-press 1 to go back to the suggested ZIP code.
+On first launch and after a settings reset, enter your ZIP code with the
+Wii Remote's D-pad. Press up or down to change a digit and left or right to
+move between digits. Check the nearby city shown below the ZIP code, then
+press A to save.
 
 ### Controls
 
@@ -87,9 +85,8 @@ closes.
   name, so new files play by default.
 - **General** switches between US and metric units and sets ws4kp's
   rotation speed, from Very Fast (half the time on each screen) to Very
-  Slow, a 12- or 24-hour clock, whether the bottom bar shows current
-  conditions (alerts still show when it's off) and whether Wiiather
-  suggests a ZIP code from the IP address.
+  Slow, a 12- or 24-hour clock and whether the bottom bar shows current
+  conditions (alerts still show when it's off).
 - **About** shows the version, the location's coordinates, the date of the
   certificate bundle in use and when the weather last updated. Its **Reset
   Settings** option deletes `settings.ini` and asks for a location again.

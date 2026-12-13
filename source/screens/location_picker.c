@@ -15,7 +15,6 @@ static const TextStyle prompt_style = { FONT_STAR4000_32, RGBA_WHITE, true, fals
 static const TextStyle digit_style = { FONT_STAR4000_LARGE_32, RGBA_WHITE, true, false, 0 };
 static const TextStyle cursor_style = { FONT_STAR4000_LARGE_32, RGBA_YELLOW, true, false, 0 };
 static const TextStyle preview_style = { FONT_STAR4000_LARGE_20, RGBA_YELLOW, true, true, 24 };
-static const TextStyle note_style = { FONT_STAR4000_LARGE_20, RGBA_WHITE, true, true, 24 };
 
 LocationPicker location_picker_make(const Location *current)
 {
@@ -25,17 +24,8 @@ LocationPicker location_picker_make(const Location *current)
 	};
 }
 
-PickerResult location_picker_update(LocationPicker *p, u32 pressed, const ZipGuess *guess, Location *chosen)
+PickerResult location_picker_update(LocationPicker *p, u32 pressed, Location *chosen)
 {
-	if (!p->edited && !p->cancelable && guess->status == GUESS_FOUND)
-		p->entry = zip_entry_make(guess->zip);
-
-	if (pressed & (WPAD_BUTTON_UP | WPAD_BUTTON_DOWN | WPAD_BUTTON_LEFT | WPAD_BUTTON_RIGHT))
-		p->edited = true;
-	if ((pressed & WPAD_BUTTON_1) && guess->status == GUESS_FOUND) {
-		p->entry = zip_entry_make(guess->zip);
-		p->edited = true;
-	}
 	if (pressed & WPAD_BUTTON_UP)
 		zip_entry_step(&p->entry, 1);
 	if (pressed & WPAD_BUTTON_DOWN)
@@ -59,7 +49,7 @@ static void arrow(f32 x, f32 tip_y, f32 base_y)
 	GRRLIB_NGoneFilled(v, colors, 3);
 }
 
-void location_picker_draw(const LocationPicker *p, const ZipGuess *guess)
+void location_picker_draw(const LocationPicker *p)
 {
 	gfx_image(IMG_BACKGROUND_1, 0, 0);
 	header_draw("Location", NULL, false);
@@ -87,18 +77,6 @@ void location_picker_draw(const LocationPicker *p, const ZipGuess *guess)
 		snprintf(preview, sizeof preview, "ZIP code not found");
 	}
 	gfx_text(&preview_style, 320, 285, ALIGN_CENTER, preview);
-
-	char note[48] = "";
-	if (!p->cancelable && !p->edited) {
-		if (guess->status == GUESS_PENDING)
-			snprintf(note, sizeof note, "Detecting your location...");
-		else if (guess->status == GUESS_FOUND)
-			snprintf(note, sizeof note, "Detected from your internet connection");
-	} else if (guess->status == GUESS_FOUND && zip_entry_value(&p->entry) != guess->zip) {
-		snprintf(note, sizeof note, "1: Use detected ZIP (%05lu)", (unsigned long)guess->zip);
-	}
-	if (note[0])
-		gfx_text(&note_style, 320, 325, ALIGN_CENTER, note);
 
 	scroll_draw(p->cancelable ? "D-Pad: Edit  A: Save  B: Back" : "D-Pad: Edit  A: Save");
 	header_logo_draw();
