@@ -16,9 +16,13 @@
 #define MAIN_WIDTH 508
 #define LABEL_LEFT 100
 #define VALUE_RIGHT 556
-#define ROW_TOP 110
+#define FIRST_ROW_CENTER 123
 #define ROW_PITCH 52
 #define BAR_HEIGHT 42
+#define LABEL_INK_CENTER 18
+#define VALUE_INK_CENTER 10
+#define CHEVRON_INK_CENTER 11
+#define DASH_INK_CENTER 16
 #define POINTER_LEFT 76
 
 // The Displays page's checklist: two columns of six.
@@ -335,14 +339,15 @@ static void frame_draw(const char *title_top, const char *title_bottom, const ch
 #define POINTER_WIDTH 13
 
 // A yellow pointer with the text's drop shadow, from its left edge at `x`.
-static void pointer_draw(f32 x, f32 y, bool left)
+static void pointer_draw(f32 x, f32 center, bool left)
 {
 	const f32 shadow = 2;
 	f32 tip = left ? x : x + POINTER_WIDTH, base = left ? x + POINTER_WIDTH : x;
 	for (int pass = 0; pass < 2; pass++) {
 		f32 d = pass ? 0 : shadow;
 		u32 color = pass ? RGBA_YELLOW : RGBA_BLACK;
-		guVector v[3] = { { base + d, y + d, 0 }, { tip + d, y + 9 + d, 0 }, { base + d, y + 18 + d, 0 } };
+		f32 y = center + d;
+		guVector v[3] = { { base + d, y - 9, 0 }, { tip + d, y, 0 }, { base + d, y + 9, 0 } };
 		u32 colors[3] = { color, color, color };
 		GRRLIB_NGoneFilled(v, colors, 3);
 	}
@@ -352,34 +357,45 @@ static void pointer_draw(f32 x, f32 y, bool left)
 typedef enum { ROW_PLAIN, ROW_SELECTED, ROW_CHOICE, ROW_READ_ONLY } RowLook;
 
 // A label on the left and its value right-aligned; `value` may be NULL.
-static void row_draw_at(f32 top, RowLook look, const char *label, const char *value)
+static void row_draw_at(f32 center, RowLook look, const char *label, const char *value)
 {
 	bool selected = look == ROW_SELECTED || look == ROW_CHOICE;
 	if (selected) {
-		GRRLIB_Rectangle(MAIN_LEFT, top - 8, MAIN_WIDTH, BAR_HEIGHT, RGBA_BAR, true);
-		GRRLIB_Rectangle(MAIN_LEFT, top - 8, MAIN_WIDTH, 1, RGBA_BAR_TOP, true);
-		GRRLIB_Rectangle(MAIN_LEFT, top - 8 + BAR_HEIGHT - 1, MAIN_WIDTH, 1, RGBA_BAR_BOTTOM, true);
-		pointer_draw(POINTER_LEFT, top + 2, false);
+		f32 top = center - BAR_HEIGHT / 2;
+		GRRLIB_Rectangle(MAIN_LEFT, top, MAIN_WIDTH, BAR_HEIGHT, RGBA_BAR, true);
+		GRRLIB_Rectangle(MAIN_LEFT, top, MAIN_WIDTH, 1, RGBA_BAR_TOP, true);
+		GRRLIB_Rectangle(MAIN_LEFT, top + BAR_HEIGHT - 1, MAIN_WIDTH, 1, RGBA_BAR_BOTTOM, true);
+		pointer_draw(POINTER_LEFT, center, false);
 	}
 	const TextStyle *ls = selected ? &label_selected_style
 		: look == ROW_READ_ONLY ? &label_dim_style
 		: &label_style;
-	gfx_text(ls, LABEL_LEFT, top, ALIGN_LEFT, label);
+	gfx_text(ls, LABEL_LEFT, center - LABEL_INK_CENTER, ALIGN_LEFT, label);
 	if (!value)
 		return;
 	f32 right = VALUE_RIGHT;
 	if (look == ROW_CHOICE) {
 		const f32 gap = 10;
 		right -= POINTER_WIDTH + gap;
-		pointer_draw(right + gap, top + 5, false);
-		pointer_draw(right - gfx_text_width(value_style.font, value) - gap - POINTER_WIDTH, top + 5, true);
+		pointer_draw(right + gap, center, false);
+		pointer_draw(right - gfx_text_width(value_style.font, value) - gap - POINTER_WIDTH, center, true);
 	}
-	gfx_text(selected ? &value_selected_style : &value_style, right, top + 3, ALIGN_RIGHT, value);
+	f32 ink_center = VALUE_INK_CENTER;
+	if (strcmp(value, ">") == 0)
+		ink_center = CHEVRON_INK_CENTER;
+	else if (strcmp(value, "-") == 0)
+		ink_center = DASH_INK_CENTER;
+	gfx_text(selected ? &value_selected_style : &value_style, right, center - ink_center, ALIGN_RIGHT, value);
+}
+
+static f32 row_center(size_t index)
+{
+	return FIRST_ROW_CENTER + index * ROW_PITCH;
 }
 
 static void row_draw(size_t index, RowLook look, const char *label, const char *value)
 {
-	row_draw_at(ROW_TOP + index * ROW_PITCH, look, label, value);
+	row_draw_at(row_center(index), look, label, value);
 }
 
 // "Grand Rapids, MI", or coordinates for a location set without a ZIP.
@@ -470,9 +486,10 @@ static void displays_draw(const SettingsMenu *m, const Config *config)
 }
 
 // A bar of segments, filled up to `volume`, ending at VALUE_RIGHT.
-static void volume_draw(f32 top, unsigned volume, bool selected)
+static void volume_draw(f32 center, unsigned volume, bool selected)
 {
 	const f32 w = SEGMENT_PITCH - 2, h = 18;
+	f32 top = center - h / 2;
 	f32 left = VALUE_RIGHT - VOLUME_SEGMENTS * SEGMENT_PITCH + 2;
 	for (unsigned i = 0; i < VOLUME_SEGMENTS; i++) {
 		f32 x = left + i * SEGMENT_PITCH;
@@ -501,7 +518,7 @@ static void music_draw(const SettingsMenu *m, const Config *config)
 			break;
 		case MUSIC_VOLUME:
 			row_draw(i, selected ? ROW_SELECTED : ROW_PLAIN, "Volume", NULL);
-			volume_draw(ROW_TOP + i * ROW_PITCH + 6, config->music_volume, selected);
+			volume_draw(row_center(i), config->music_volume, selected);
 			break;
 		case MUSIC_TRACKS:
 			if (music_track_count() == 0)
@@ -604,14 +621,15 @@ static void about_draw(const SettingsMenu *m, const Config *config, const Weathe
 {
 	frame_draw("About", NULL, "A: Select  B: Back");
 	char value[48];
-	row_draw_at(110, ROW_READ_ONLY, "Version", WIIATHER_VERSION);
+	const f32 pitch = 48;
+	row_draw_at(FIRST_ROW_CENTER, ROW_READ_ONLY, "Version", WIIATHER_VERSION);
 
 	snprintf(value, sizeof value, "%.2f%c %.2f%c", fabs(config->location.lat), config->location.lat < 0 ? 'S' : 'N',
 		fabs(config->location.lon), config->location.lon < 0 ? 'W' : 'E');
-	row_draw_at(158, ROW_READ_ONLY, "Location", value);
+	row_draw_at(FIRST_ROW_CENTER + pitch, ROW_READ_ONLY, "Location", value);
 
 	format_ca_date(snap->ca_date, value, sizeof value);
-	row_draw_at(206, ROW_READ_ONLY, "Certificates", value);
+	row_draw_at(FIRST_ROW_CENTER + 2 * pitch, ROW_READ_ONLY, "Certificates", value);
 
 	// The RTC holds local time, as in header_draw.
 	if (snap->updated) {
@@ -621,10 +639,10 @@ static void about_draw(const SettingsMenu *m, const Config *config, const Weathe
 	} else {
 		snprintf(value, sizeof value, "-");
 	}
-	row_draw_at(254, ROW_READ_ONLY, "Weather Data", value);
+	row_draw_at(FIRST_ROW_CENTER + 3 * pitch, ROW_READ_ONLY, "Weather Data", value);
 
-	row_draw_at(302, m->reset_selected ? ROW_PLAIN : ROW_SELECTED, "Data Sources", ">");
-	row_draw_at(350, m->reset_selected ? ROW_SELECTED : ROW_PLAIN, "Reset Settings", NULL);
+	row_draw_at(FIRST_ROW_CENTER + 4 * pitch, m->reset_selected ? ROW_PLAIN : ROW_SELECTED, "Data Sources", ">");
+	row_draw_at(FIRST_ROW_CENTER + 5 * pitch, m->reset_selected ? ROW_SELECTED : ROW_PLAIN, "Reset Settings", NULL);
 }
 
 static void data_source_draw(f32 top, const char *label, const char *provider)
