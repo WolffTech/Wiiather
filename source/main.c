@@ -150,7 +150,7 @@ int main(int argc, char **argv)
 
 		if (data.has_current) {
 			rotation_update(&rotation, &data, &config, rotation_ms);
-			displays_draw(&rotation, &data, rotation_ms, now_ms);
+			displays_draw(&rotation, &data, &config, rotation_ms, now_ms);
 			scroll_bar_draw(&scroll_bar, &data, displays_scroll_visible(&rotation), config.bottom_bar, rotation_ms);
 		} else {
 			gfx_image(IMG_BACKGROUND_1, 0, 0);

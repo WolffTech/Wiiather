@@ -28,6 +28,7 @@ void current_conditions_draw(const CurrentConditionsText *cc, u32 time_ms);
 
 // Placeholder body while data loads or after a failure.
 void status_draw(const WeatherSnapshot *snap);
+void status_message_draw(const char *headline, const char *message);
 
 // The scrolling list Hourly and Travel Forecast share: rows scroll up under a
 // sticky column header bar in the main area.
