@@ -65,7 +65,7 @@ static const char *const main_labels[MAIN_ROWS] = { "Location", "Displays", "Mus
 
 typedef enum { MUSIC_ON, MUSIC_ORDER, MUSIC_VOLUME, MUSIC_TRACKS, MUSIC_ROWS } MusicRow;
 
-typedef enum { GENERAL_UNITS, GENERAL_SPEED, GENERAL_CLOCK, GENERAL_BOTTOM_BAR, GENERAL_LOCATE, GENERAL_ROWS } GeneralRow;
+typedef enum { GENERAL_UNITS, GENERAL_SPEED, GENERAL_CLOCK, GENERAL_BOTTOM_BAR, GENERAL_ROWS } GeneralRow;
 
 static const char *const speed_names[SPEED_COUNT] = {
 	[SPEED_VERY_FAST] = "Very Fast",
@@ -91,12 +91,6 @@ static const char *const display_names[DISPLAY_COUNT] = {
 };
 
 typedef enum { ABOUT_VERSION, ABOUT_LOCATION, ABOUT_CERTIFICATES, ABOUT_WEATHER, ABOUT_RESET, ABOUT_ROWS } AboutRow;
-
-const ZipGuess *settings_zip_guess(const Config *config, const WeatherSnapshot *snap)
-{
-	static const ZipGuess none = { .status = GUESS_NONE };
-	return config->locate_by_ip ? &snap->zip_guess : &none;
-}
 
 SettingsMenu settings_menu_make(void)
 {
@@ -125,8 +119,6 @@ static void update_main(SettingsMenu *m, u32 pressed, const Config *config, Sett
 	case MAIN_LOCATION:
 		m->picker = location_picker_make(&config->location);
 		m->page = PAGE_LOCATION;
-		if (config->locate_by_ip)
-			weather_request_zip_guess();
 		break;
 	case MAIN_DISPLAYS:
 		m->page = PAGE_DISPLAYS;
@@ -266,9 +258,6 @@ static void update_general(SettingsMenu *m, u32 pressed, Config *config, Setting
 	case GENERAL_BOTTOM_BAR:
 		toggle = &config->bottom_bar;
 		break;
-	case GENERAL_LOCATE:
-		toggle = &config->locate_by_ip;
-		break;
 	case GENERAL_ROWS:
 		break;
 	}
@@ -280,7 +269,7 @@ static void update_general(SettingsMenu *m, u32 pressed, Config *config, Setting
 		m->page = PAGE_MAIN;
 }
 
-SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config, const WeatherSnapshot *snap)
+SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config)
 {
 	SettingsResult result = { 0 };
 	switch (m->page) {
@@ -289,7 +278,7 @@ SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config
 		break;
 	case PAGE_LOCATION: {
 		Location chosen;
-		PickerResult picked = location_picker_update(&m->picker, pressed, settings_zip_guess(config, snap), &chosen);
+		PickerResult picked = location_picker_update(&m->picker, pressed, &chosen);
 		if (picked == PICKER_CHOSEN) {
 			config->location = chosen;
 			config->has_location = true;
@@ -549,9 +538,6 @@ static void general_draw(const SettingsMenu *m, const Config *config)
 		case GENERAL_BOTTOM_BAR:
 			row_draw(i, look, "Bottom Bar", config->bottom_bar ? "On" : "Off");
 			break;
-		case GENERAL_LOCATE:
-			row_draw(i, look, "Locate by IP", config->locate_by_ip ? "On" : "Off");
-			break;
 		case GENERAL_ROWS:
 			break;
 		}
@@ -647,7 +633,7 @@ void settings_menu_draw(const SettingsMenu *m, const Config *config, const Weath
 		break;
 	case PAGE_LOCATION:
 		// The picker draws its own logo.
-		location_picker_draw(&m->picker, settings_zip_guess(config, snap));
+		location_picker_draw(&m->picker);
 		return;
 	case PAGE_DISPLAYS:
 		displays_draw(m, config);

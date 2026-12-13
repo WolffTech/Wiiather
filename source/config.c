@@ -50,7 +50,6 @@ static Config defaults(const char *dir)
 		.music_volume = DEFAULT_VOLUME,
 		.speed = SPEED_NORMAL,
 		.bottom_bar = true,
-		.locate_by_ip = true,
 	};
 	snprintf(c.dir, sizeof c.dir, "%s", dir);
 	return c;
@@ -98,8 +97,6 @@ static void parse_line(char *line, IniValues *s, Config *out)
 		out->clock_24h = strcmp(value, "24") == 0;
 	} else if (strcmp(key, "bottom_bar") == 0) {
 		out->bottom_bar = strcmp(value, "off") != 0;
-	} else if (strcmp(key, "locate_by_ip") == 0) {
-		out->locate_by_ip = strcmp(value, "off") != 0;
 	}
 }
 
@@ -219,7 +216,7 @@ bool config_save(const Config *config)
 	for (size_t i = 0; i < config->skipped_count; i++)
 		fprintf(f, "skip_track=%s\n", config->skipped_tracks[i]);
 	fprintf(f, "units=%s\n", config->units == UNITS_METRIC ? "metric" : "us");
-	fprintf(f, "speed=%s\nclock=%s\nbottom_bar=%s\nlocate_by_ip=%s\n", speed_keys[config->speed],
-		config->clock_24h ? "24" : "12", config->bottom_bar ? "on" : "off", config->locate_by_ip ? "on" : "off");
+	fprintf(f, "speed=%s\nclock=%s\nbottom_bar=%s\n", speed_keys[config->speed],
+		config->clock_24h ? "24" : "12", config->bottom_bar ? "on" : "off");
 	return fclose(f) == 0;
 }

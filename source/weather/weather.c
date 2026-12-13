@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include "net/ca_update.h"
-#include "net/geoip.h"
 #include "net/https.h"
 #include "radar_fetch.h"
 
@@ -279,21 +278,6 @@ static void refresh_regional_site(u32 version, size_t i)
 	LWP_MutexUnlock(lock);
 }
 
-static void guess_zip(void)
-{
-	LWP_MutexLock(lock);
-	bool needed = shared.zip_guess.status == GUESS_PENDING;
-	LWP_MutexUnlock(lock);
-	if (!needed)
-		return;
-	u32 zip;
-	ZipGuess guess = geoip_zip(&zip) ? (ZipGuess){ GUESS_FOUND, zip } : (ZipGuess){ GUESS_FAILED, 0 };
-	LWP_MutexLock(lock);
-	shared.zip_guess = guess;
-	shared.generation++;
-	LWP_MutexUnlock(lock);
-}
-
 static void *worker(void *arg)
 {
 	while (!bring_up_network())
@@ -329,10 +313,6 @@ static void *worker(void *arg)
 		}
 		LWP_MutexLock(lock);
 		shared.ca_date = ca_update_date();
-		LWP_MutexUnlock(lock);
-		guess_zip();
-
-		LWP_MutexLock(lock);
 		u32 version = location_version;
 		Location loc = shared.location;
 		Units units = shared.units;
@@ -402,13 +382,11 @@ void weather_set_location(const Location *location)
 {
 	LWP_MutexLock(lock);
 	location_version++;
-	// The units, clock reading, guess and travel cities don't depend on the
-	// location.
+	// The units, clock reading and travel cities don't depend on the location.
 	WeatherSnapshot *s = &shared;
 	Units units = s->units;
 	bool has_utc_offset = s->has_utc_offset;
 	long utc_offset = s->utc_offset;
-	ZipGuess zip_guess = s->zip_guess;
 	u32 generation = s->generation;
 	u64 ca_date = s->ca_date;
 	TravelForecast travel = s->travel;
@@ -419,7 +397,6 @@ void weather_set_location(const Location *location)
 	s->units = units;
 	s->has_utc_offset = has_utc_offset;
 	s->utc_offset = utc_offset;
-	s->zip_guess = zip_guess;
 	s->ca_date = ca_date;
 	s->travel = travel;
 	s->generation = generation + 1;
@@ -435,15 +412,6 @@ void weather_set_units(Units units)
 		shared.units = units;
 		shared.generation++;
 	}
-	LWP_MutexUnlock(lock);
-}
-
-void weather_request_zip_guess(void)
-{
-	LWP_MutexLock(lock);
-	GuessStatus status = shared.zip_guess.status;
-	if (status == GUESS_NONE || status == GUESS_FAILED)
-		shared.zip_guess.status = GUESS_PENDING;
 	LWP_MutexUnlock(lock);
 }
 
