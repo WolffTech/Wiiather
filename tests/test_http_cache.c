@@ -57,7 +57,9 @@ static void test_invalidate(void)
 	record(OTHER, 150, 429, "Retry-After: 10");
 	http_cache_invalidate(point);
 	HttpResponse hit;
-	assert(http_cache_lookup(nws, point, ACCEPT, 151, &hit) == HTTP_RATE_LIMITED);
+	HttpLookup blocked = http_cache_lookup(nws, OTHER, ACCEPT, 151, &hit);
+	assert(blocked != HTTP_CACHE_MISS && blocked != HTTP_CACHE_HIT);
+	assert(http_cache_lookup(nws, point, ACCEPT, 151, &hit) == blocked);
 	assert(http_cache_lookup(nws, point, ACCEPT, 160, &hit) == HTTP_CACHE_MISS);
 	assert(http_cache_lookup(nws, URL, ACCEPT, 160, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);

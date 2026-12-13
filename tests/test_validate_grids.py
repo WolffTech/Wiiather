@@ -58,10 +58,13 @@ class GridTests(unittest.TestCase):
 
     def test_failures(self):
         points = {str(i): [(f"Regional {i}", "DTX/1,2")] for i in range(3)}
-        output = self.check_points(points, [TimeoutError(), response(None, None, None), response("DTX", 1, 2)], 1)
+        missing = HTTPError("url", 404, "Not Found", {}, None)
+        output = self.check_points(points, [missing, response(None, None, None), response("DTX", 1, 2)], 1)
         self.assertIn("Failed Regional 0", output)
         self.assertIn("Failed Regional 1", output)
         self.assertIn("2 failed", output)
-        limited = HTTPError("url", 429, "Too Many Requests", {}, None)
-        output = self.check_points(points, [limited], 1)
-        self.assertIn("2 coordinates unchecked", output)
+        for error in (TimeoutError(), HTTPError("url", 429, "Too Many Requests", {}, None),
+                      HTTPError("url", 503, "Service Unavailable", {}, None)):
+            with self.subTest(error=error):
+                output = self.check_points(points, [error], 1)
+                self.assertIn("2 coordinates unchecked", output)
