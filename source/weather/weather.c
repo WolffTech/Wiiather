@@ -274,7 +274,7 @@ static void refresh_alerts(const Location *loc, u32 version)
 
 static bool next_in_round(u32 version, ProductState *state, ProductRound *round, size_t count, size_t *index)
 {
-	if (!lock_current(version))
+	if (https_host_cooling_down("api.weather.gov") || !lock_current(version))
 		return false;
 	bool due = product_round_next(state, round, count, gettime(), secs_to_ticks(REFRESH_SECONDS), index);
 	LWP_MutexUnlock(lock);
