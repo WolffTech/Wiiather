@@ -49,6 +49,20 @@ static void test_hits(void)
 	assert(http_cache_lookup(nws, URL, ACCEPT, 150, &hit) == HTTP_CACHE_MISS);
 }
 
+static void test_invalidate(void)
+{
+	const char *point = "https://api.weather.gov/points/42.3000,-83.0000";
+	record(point, 150, 200, "Cache-Control: max-age=600");
+	record(URL, 150, 200, "Cache-Control: max-age=30");
+	record(OTHER, 150, 429, "Retry-After: 10");
+	http_cache_invalidate(point);
+	HttpResponse hit;
+	assert(http_cache_lookup(nws, point, ACCEPT, 151, &hit) == HTTP_RATE_LIMITED);
+	assert(http_cache_lookup(nws, point, ACCEPT, 160, &hit) == HTTP_CACHE_MISS);
+	assert(http_cache_lookup(nws, URL, ACCEPT, 160, &hit) == HTTP_CACHE_HIT);
+	free(hit.body);
+}
+
 static void test_skipped(void)
 {
 	const char *fields[] = {
@@ -150,6 +164,7 @@ int main(void)
 	assert(!http_provider("ipinfo.io", true));
 	assert(utc_parse_http_date("Wed, 14 Oct 2026 16:49:27 GMT", &date));
 	test_hits();
+	test_invalidate();
 	test_skipped();
 	test_cooldown();
 	test_spc();

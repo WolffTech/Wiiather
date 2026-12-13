@@ -100,9 +100,11 @@ TESTS		:=	$(patsubst tests/%.c,$(BUILD)/host/%,$(wildcard tests/test_*.c))
 test: $(TESTS)
 	@for t in $(TESTS); do echo $$t; $$t || exit 1; done
 
+$(BUILD)/host/test_home: source/weather/home.c
+
 $(BUILD)/host/%: tests/%.c $(TEST_LIB) $(wildcard source/*.h source/net/*.h source/weather/*.h source/util/*.h)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -iquote source -iquote source/gen -o $@ $< $(TEST_LIB) -lm
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -iquote source -iquote source/gen -o $@ $(filter %.c,$^) -lm
 
 #---------------------------------------------------------------------------------
 run: $(BUILD)

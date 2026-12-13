@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "net/http_cache.h"
 #include "net/https.h"
 #include "stations.h"
 #include "util/utc.h"
@@ -15,23 +16,34 @@
 #define OBSERVATION_HISTORY 5
 
 // `date`, if given, receives the server's clock in UTC (0 if unknown).
-static json_t *get_json(const char *url, const char *accept, time_t *date, char *err, size_t err_len)
+static GridResult fetch_json(const char *url, const char *accept, time_t *date, json_t **out, char *err, size_t err_len)
 {
+	*out = NULL;
 	HttpResponse res;
 	if (!https_get(url, accept, &res, err, err_len))
-		return NULL;
+		return GRID_FAILED;
 	if (date)
 		*date = res.date;
 	if (res.status != 200) {
 		snprintf(err, err_len, "HTTP %d from %.80s", res.status, url);
+		GridResult result = res.status == 404 ? GRID_NOT_FOUND : GRID_FAILED;
 		http_response_free(&res);
-		return NULL;
+		return result;
 	}
 	json_error_t jerr;
-	json_t *root = json_loadb(res.body, res.len, 0, &jerr);
+	*out = json_loadb(res.body, res.len, 0, &jerr);
 	http_response_free(&res);
-	if (!root)
+	if (!*out) {
 		snprintf(err, err_len, "bad JSON: %s", jerr.text);
+		return GRID_FAILED;
+	}
+	return GRID_OK;
+}
+
+static json_t *get_json(const char *url, const char *accept, time_t *date, char *err, size_t err_len)
+{
+	json_t *root;
+	fetch_json(url, accept, date, &root, err, err_len);
 	return root;
 }
 
@@ -54,6 +66,7 @@ bool nws_get_point(double lat, double lon, NwsPoint *out, char *err, size_t err_
 	// NWS redirects coordinates with more than 4 decimal places.
 	char url[128];
 	snprintf(url, sizeof url, API "/points/%.4f,%.4f", lat, lon);
+	http_cache_invalidate(url);
 	json_t *root = get_json(url, GEOJSON, NULL, err, err_len);
 	if (!root)
 		return false;
@@ -181,11 +194,12 @@ static bool select_observation(json_t *root, const char *station_id, time_t now,
 	return true;
 }
 
-bool nws_get_current_observation(const NwsPoint *point, Observation *out, char *err, size_t err_len)
+GridResult nws_get_current_observation(const NwsPoint *point, Observation *out, char *err, size_t err_len)
 {
-	json_t *stations = get_json(point->observation_stations_url, GEOJSON, NULL, err, err_len);
-	if (!stations)
-		return false;
+	json_t *stations;
+	GridResult result = fetch_json(point->observation_stations_url, GEOJSON, NULL, &stations, err, err_len);
+	if (result != GRID_OK)
+		return result;
 
 	json_t *features = json_object_get(stations, "features");
 	size_t count = json_array_size(features);
@@ -220,7 +234,7 @@ bool nws_get_current_observation(const NwsPoint *point, Observation *out, char *
 		snprintf(err, err_len, "No nearby station has current data");
 	else if (!found)
 		snprintf(err, err_len, "No observation stations found");
-	return found;
+	return found ? GRID_OK : GRID_FAILED;
 }
 
 static int number_or_value(json_t *v)
@@ -232,12 +246,13 @@ static int number_or_value(json_t *v)
 }
 
 // `url` includes the units parameter.
-static bool get_forecast(const char *url, Forecast *out, char *err, size_t err_len)
+static GridResult get_forecast(const char *url, Forecast *out, char *err, size_t err_len)
 {
 	time_t now;
-	json_t *root = get_json(url, GEOJSON, &now, err, err_len);
-	if (!root)
-		return false;
+	json_t *root;
+	GridResult result = fetch_json(url, GEOJSON, &now, &root, err, err_len);
+	if (result != GRID_OK)
+		return result;
 	json_t *periods = json_object_get(json_object_get(root, "properties"), "periods");
 	*out = (Forecast){ 0 };
 	size_t i;
@@ -266,19 +281,19 @@ static bool get_forecast(const char *url, Forecast *out, char *err, size_t err_l
 		forecast_drop_expired(out, now);
 	if (out->count == 0) {
 		snprintf(err, err_len, "Forecast has no current periods");
-		return false;
+		return GRID_FAILED;
 	}
-	return true;
+	return GRID_OK;
 }
 
-bool nws_get_forecast(const NwsPoint *point, Units units, Forecast *out, char *err, size_t err_len)
+GridResult nws_get_forecast(const NwsPoint *point, Units units, Forecast *out, char *err, size_t err_len)
 {
 	char url[200];
 	snprintf(url, sizeof url, "%s?units=%s", point->forecast_url, units == UNITS_METRIC ? "si" : "us");
-	if (!get_forecast(url, out, err, err_len))
-		return false;
-	out->units = units;
-	return true;
+	GridResult result = get_forecast(url, out, err, err_len);
+	if (result == GRID_OK)
+		out->units = units;
+	return result;
 }
 
 bool nws_get_travel_day(const TravelCity *city, TravelDay *out)
@@ -286,7 +301,7 @@ bool nws_get_travel_day(const TravelCity *city, TravelDay *out)
 	static Forecast forecast;
 	char url[128], err[128];
 	snprintf(url, sizeof url, API "/gridpoints/%s/%u,%u/forecast?units=us", city->wfo, city->x, city->y);
-	return get_forecast(url, &forecast, err, sizeof err) && forecast_travel_day(&forecast, out);
+	return get_forecast(url, &forecast, err, sizeof err) == GRID_OK && forecast_travel_day(&forecast, out);
 }
 
 static bool get_gridpoint(double lat, double lon, Gridpoint *out)
@@ -364,7 +379,7 @@ bool nws_get_regional(RegionalSource *source, RegionalData *out)
 	char url[128], err[128];
 	snprintf(url, sizeof url, API "/gridpoints/%s/%u,%u/forecast?units=us", site->gridpoint.wfo, site->gridpoint.x,
 		site->gridpoint.y);
-	if (!get_forecast(url, &forecast, err, sizeof err))
+	if (get_forecast(url, &forecast, err, sizeof err) != GRID_OK)
 		return false;
 
 	ObsReading obs;
@@ -404,20 +419,21 @@ static size_t expand_series(json_t *props, const char *key, time_t first_hour, M
 	return len;
 }
 
-bool nws_get_hourly(const NwsPoint *point, HourlyForecast *out, char *err, size_t err_len)
+GridResult nws_get_hourly(const NwsPoint *point, HourlyForecast *out, char *err, size_t err_len)
 {
 	if (!point->forecast_grid_data_url[0]) {
 		snprintf(err, err_len, "No gridpoint data for this location");
-		return false;
+		return GRID_FAILED;
 	}
 	time_t now;
-	json_t *root = get_json(point->forecast_grid_data_url, GEOJSON, &now, err, err_len);
-	if (!root)
-		return false;
+	json_t *root;
+	GridResult result = fetch_json(point->forecast_grid_data_url, GEOJSON, &now, &root, err, err_len);
+	if (result != GRID_OK)
+		return result;
 	if (!now) {
 		json_decref(root);
 		snprintf(err, err_len, "Gridpoint data has no server time");
-		return false;
+		return GRID_FAILED;
 	}
 	json_t *props = json_object_get(root, "properties");
 	*out = (HourlyForecast){ .start = now - now % 3600 };
@@ -434,9 +450,9 @@ bool nws_get_hourly(const NwsPoint *point, HourlyForecast *out, char *err, size_
 	json_decref(root);
 	if (out->count == 0) {
 		snprintf(err, err_len, "Gridpoint data has no current hours");
-		return false;
+		return GRID_FAILED;
 	}
-	return true;
+	return GRID_OK;
 }
 
 static bool get_latest_station(const StationInfo *station, LatestStation *out)

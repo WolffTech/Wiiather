@@ -130,21 +130,19 @@ static void refresh_radar(const Location *loc, u32 version, const NwsPoint *poin
 	LWP_MutexUnlock(lock);
 }
 
-static bool refresh_current(const Location *loc, u32 version, NwsPoint *point, bool *have_point)
+static bool refresh_current(u32 version, HomeGrid *home)
 {
 	char err[128];
-	if (!*have_point) {
+	if (!home->has_point)
 		set_status(version, WEATHER_LOADING, "Finding forecast office...");
-		if (!nws_get_point(loc->lat, loc->lon, point, err, sizeof err)) {
-			set_status(version, WEATHER_FAILED, "%s", err);
-			return false;
-		}
-		*have_point = true;
+	if (!home_resolve(home, err, sizeof err)) {
+		set_status(version, WEATHER_FAILED, "%s", err);
+		return false;
 	}
 
 	set_status(version, WEATHER_LOADING, "Loading current conditions...");
 	static Observation obs;
-	if (!nws_get_current_observation(point, &obs, err, sizeof err)) {
+	if (!home_observation(home, &obs, err, sizeof err)) {
 		set_status(version, WEATHER_FAILED, "%s", err);
 		return false;
 	}
@@ -152,7 +150,7 @@ static bool refresh_current(const Location *loc, u32 version, NwsPoint *point, b
 		return false;
 	shared.status = WEATHER_READY;
 	shared.message[0] = '\0';
-	shared.point = *point;
+	shared.point = home->point;
 	shared.observation = obs;
 	shared.updated = time(NULL);
 	update_utc_offset();
@@ -171,13 +169,14 @@ static bool fetch_due(u32 version, ProductState *state, bool refresh)
 	return due;
 }
 
-static void refresh_products(const Location *loc, u32 version, Units units, const NwsPoint *point, bool refresh)
+static void refresh_products(const Location *loc, u32 version, Units units, HomeGrid *home, bool refresh)
 {
 	char err[128];
 	// The forecast is optional: displays that need it are skipped without it.
 	static Forecast forecast;
 	if (fetch_due(version, &products.forecast, refresh) &&
-		nws_get_forecast(point, units, &forecast, err, sizeof err) && lock_current(version)) {
+		home_forecast(home, units, &forecast, err, sizeof err) && lock_current(version)) {
+		shared.point = home->point;
 		shared.has_forecast = true;
 		shared.forecast = forecast;
 		shared.generation++;
@@ -187,7 +186,8 @@ static void refresh_products(const Location *loc, u32 version, Units units, cons
 	// So is the hourly forecast.
 	static HourlyForecast hourly;
 	if (fetch_due(version, &products.hourly, refresh) &&
-		nws_get_hourly(point, &hourly, err, sizeof err) && lock_current(version)) {
+		home_hourly(home, &hourly, err, sizeof err) && lock_current(version)) {
+		shared.point = home->point;
 		shared.has_hourly = true;
 		shared.hourly = hourly;
 		shared.generation++;
@@ -205,7 +205,7 @@ static void refresh_products(const Location *loc, u32 version, Units units, cons
 	}
 
 	if (fetch_due(version, &products.radar, refresh))
-		refresh_radar(loc, version, point);
+		refresh_radar(loc, version, &home->point);
 }
 
 static void refresh_spc(const Location *loc, u32 version, bool location_changed)
@@ -339,8 +339,7 @@ static void *worker(void *arg)
 	while (!bring_up_network())
 		sleep(RETRY_SECONDS);
 
-	NwsPoint point;
-	bool have_point = false;
+	HomeGrid home = { 0 };
 	u32 seen_version = 0;
 	LWP_MutexLock(lock);
 	Units seen_units = shared.units;
@@ -384,7 +383,7 @@ static void *worker(void *arg)
 		bool location_changed = version != seen_version;
 		if (location_changed) {
 			seen_version = version;
-			have_point = false;
+			home = (HomeGrid){ .location = loc };
 			next_alerts = next_refresh = gettime();
 		}
 		// Alerts first so the Hazards display can lead the first rotation.
@@ -394,12 +393,13 @@ static void *worker(void *arg)
 		}
 		if (current_version() != version)
 			continue;
+		home_begin_pass(&home, ticks_to_secs(gettime()));
 		bool refresh = gettime() >= next_refresh;
 		if (refresh)
-			ready = refresh_current(&loc, version, &point, &have_point);
+			ready = refresh_current(version, &home);
 		refresh_spc(&loc, version, location_changed);
 		if (ready)
-			refresh_products(&loc, version, units, &point, refresh);
+			refresh_products(&loc, version, units, &home, refresh);
 		if (refresh)
 			next_refresh = gettime() + secs_to_ticks(ready ? REFRESH_SECONDS : RETRY_SECONDS);
 
@@ -410,11 +410,11 @@ static void *worker(void *arg)
 			refresh_travel_city(index);
 
 		// Regional sites likewise, once the point gives the location's state.
-		if (!have_point || !regional_enabled)
+		if (!home.has_point || !regional_enabled)
 			continue;
 		if (regional_version != version) {
 			regional_version = version;
-			regional_count = select_regional(&loc, &point, version);
+			regional_count = select_regional(&loc, &home.point, version);
 			regional = (ProductRound){ 0 };
 		}
 		if (next_in_round(version, &products.regional, &regional, regional_count, &index))
