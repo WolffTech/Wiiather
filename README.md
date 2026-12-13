@@ -143,9 +143,9 @@ newer bundle installs. Until then it shows "Wiiather may need updating."
 
 ## Build from source
 
-Install [devkitPro](https://devkitpro.org/wiki/Getting_Started) with `wii-dev`
-and the PowerPC portlibs for jansson, FreeType, libpng, libjpeg-turbo, bzip2,
-brotli and zlib, then run:
+Install Python 3 and [devkitPro](https://devkitpro.org/wiki/Getting_Started)
+with `wii-dev` and the PowerPC portlibs for jansson, FreeType, libpng,
+libjpeg-turbo, bzip2, brotli and zlib, then run:
 
 ```sh
 git clone https://github.com/WolffTech/Wiiather.git
@@ -155,7 +155,8 @@ make dist
 ```
 
 `scripts/build-deps.sh` builds GRRLIB and a Wii-configured mbedTLS. `make dist`
-writes the Homebrew Channel app to `dist/apps/wiiather/`.
+writes the Homebrew Channel app to `dist/apps/wiiather/` and uses `cmp` to
+verify that `boot.dol` matches `wiiather.dol` byte for byte.
 
 For development:
 
@@ -165,7 +166,9 @@ make test   # host-side unit tests (needs a native C compiler and Python 3)
 make run    # send to a Wii running the Homebrew Channel with wiiload
 ```
 
-Dolphin can also run `wiiather.dol` directly.
+Dolphin can also run `wiiather.dol` directly. The build pads the file with
+zeros to a 32-byte boundary and checks that Dolphin can read each section
+with its size rounded up to 32 bytes.
 
 To check the bundled Travel and Regional grids against live NWS data, run
 `make validate-grids WS4KP=/path/to/ws4kp` with a local ws4kp checkout

@@ -83,6 +83,7 @@ export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+	$(SILENTCMD)python3 tools/pad_dol.py $(OUTPUT).dol
 
 #---------------------------------------------------------------------------------
 clean:
@@ -122,6 +123,7 @@ run: $(BUILD)
 dist: $(BUILD)
 	@mkdir -p $(DIST)
 	@cp $(OUTPUT).dol $(DIST)/boot.dol
+	@cmp $(OUTPUT).dol $(DIST)/boot.dol
 	@cp meta/icon.png LICENSE THIRD_PARTY_NOTICES.md $(DIST)/
 	@sed -e 's|<version>.*</version>|<version>$(VERSION)</version>|' \
 		-e "s|<release_date>.*</release_date>|<release_date>$$(date -u +%Y%m%d%H%M%S)</release_date>|" \
