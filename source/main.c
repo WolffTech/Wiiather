@@ -12,6 +12,8 @@
 #include "screens/location_picker.h"
 #include "screens/screens.h"
 #include "screens/settings_menu.h"
+#include "screens/startup.h"
+#include "util/startup_timing.h"
 #include "weather/weather.h"
 
 static volatile bool quit, power_off;
@@ -53,10 +55,12 @@ int main(int argc, char **argv)
 	weather_start(&config);
 	char music_dir[sizeof config.dir + 8];
 	snprintf(music_dir, sizeof music_dir, "%s/music", config.dir);
-	music_start(music_dir, &config);
 	header_set_clock_24h(config.clock_24h);
+	startup_init();
+	music_init(music_dir, &config);
 
 	u64 start = gettime();
+	u32 startup_ms = 0;
 	static WeatherSnapshot snap;
 	static DisplayData data;
 	Rotation rotation = { 0 };
@@ -78,9 +82,25 @@ int main(int argc, char **argv)
 		u32 pressed = WPAD_ButtonsDown(0);
 		if (pressed & WPAD_BUTTON_HOME)
 			break;
+		u32 now_ms = ticks_to_millisecs(gettime() - start);
+		if (startup_ms < STARTUP_END_MS) {
+			bool showing_startup = startup_ms < STARTUP_HANDOFF_MS;
+			startup_ms = startup_advance(startup_ms, now_ms - last_ms, pressed & WPAD_BUTTON_A);
+			pressed = 0;
+			last_ms = now_ms;
+			if (startup_ms < STARTUP_HANDOFF_MS) {
+				startup_draw(startup_ms);
+				startup_draw_fade(startup_ms);
+				gfx_present();
+				continue;
+			}
+			if (showing_startup) {
+				startup_free();
+				music_configure(&config);
+			}
+		}
 		music_update();
 
-		u32 now_ms = ticks_to_millisecs(gettime() - start);
 		if (!in_menu) {
 			scaled_ms += (u64)(now_ms - last_ms) * 100;
 			unsigned percent = config_speed_percent(config.speed);
@@ -112,6 +132,7 @@ int main(int argc, char **argv)
 			// Also hold the picker on screen for the frame a ZIP is chosen,
 			// while `data` still holds the old location.
 			location_picker_draw(&picker);
+			startup_draw_fade(startup_ms);
 			gfx_present();
 			continue;
 		}
@@ -178,9 +199,13 @@ int main(int argc, char **argv)
 			status_draw(&snap);
 			header_logo_draw();
 		}
+		startup_draw_fade(startup_ms);
 		gfx_present();
 	}
 
+	if (startup_ms < STARTUP_HANDOFF_MS)
+		startup_free();
+	music_shutdown();
 	GRRLIB_Exit();
 	if (power_off)
 		SYS_ResetSystem(SYS_POWEROFF, 0, 0);

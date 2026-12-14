@@ -74,6 +74,12 @@ work well.
 
 ## Getting started
 
+Wiiather opens with a three-second animation and a chime, then shows a
+weather safety notice. Press A to continue or wait 12 seconds. If you
+have a saved location, weather data starts loading during the animation.
+The chime uses your music volume and stays silent when music is off.
+Your MP3s start after the notice.
+
 On first launch and after a settings reset, enter your ZIP code with the
 Wii Remote's D-pad. Press up or down to change a digit and left or right to
 move between digits. Check the nearby city shown below the ZIP code, then
@@ -86,7 +92,7 @@ press A to save.
 | D-pad left / right | Go to the previous or next display |
 | D-pad down | Pause automatic rotation on this display |
 | D-pad up | Resume automatic rotation |
-| A | Open the settings menu |
+| A | Continue past the startup notice or open settings during the forecast |
 | B | Turn music on or off |
 | HOME | Exit to the Homebrew Channel |
 

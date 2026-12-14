@@ -6,8 +6,8 @@
 
 #include "config.h"
 
-// Scans `dir` for .mp3 files and plays them as `config` says.
-void music_start(const char *dir, const Config *config);
+void music_init(const char *dir, const Config *config);
+void music_shutdown(void);
 
 // Applies changed music settings: on or off, order, volume and skipped tracks.
 void music_configure(const Config *config);
