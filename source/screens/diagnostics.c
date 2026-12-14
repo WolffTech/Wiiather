@@ -2,6 +2,25 @@
 
 #include <stdio.h>
 
+uint32_t loading_displays(const WeatherSnapshot *snap)
+{
+	const WeatherReports *r = &snap->reports;
+	uint32_t loading = 0;
+	if (r->latest.loading)
+		loading |= 1u << DISPLAY_LATEST_OBSERVATIONS;
+	if (r->hourly.loading)
+		loading |= (1u << DISPLAY_HOURLY) | (1u << DISPLAY_HOURLY_GRAPH);
+	if (r->forecast.loading)
+		loading |= (1u << DISPLAY_LOCAL) | (1u << DISPLAY_EXTENDED);
+	if (r->travel.loading)
+		loading |= 1u << DISPLAY_TRAVEL;
+	if (r->regional_observations.loading || r->regional_forecasts.loading)
+		loading |= 1u << DISPLAY_REGIONAL;
+	if (radar_supported(snap->point.state) && (!r->radar.attempted || r->radar.loading || r->radar.error[0]))
+		loading |= 1u << DISPLAY_RADAR;
+	return loading;
+}
+
 static const char *source_name(DisplayId id)
 {
 	switch (id) {

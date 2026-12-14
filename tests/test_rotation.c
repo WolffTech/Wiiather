@@ -194,6 +194,48 @@ static void test_manual_navigation(void)
 	CHECK(r.display == DISPLAY_LOCAL);
 }
 
+static void test_loading_display(void)
+{
+	Config c = { 0 };
+	StubDisplays s = { 0 };
+	s.counts[DISPLAY_CURRENT] = 1;
+	Rotation r = { 0 };
+	RotationInput input = { .loading_displays = 1u << DISPLAY_RADAR };
+	rotation_step(&r, &c, 0, input, &stub_cb, &s);
+	rotation_step(&r, &c, 9000, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_CURRENT && !r.waiting);
+	input.command = ROTATION_PREVIOUS;
+	rotation_step(&r, &c, 9100, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && r.waiting && !rotation_scroll_visible(&r));
+	input.command = ROTATION_NONE;
+	rotation_step(&r, &c, 18099, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && r.waiting);
+	rotation_step(&r, &c, 18100, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_CURRENT && !r.waiting);
+
+	input.command = ROTATION_NEXT;
+	rotation_step(&r, &c, 18200, input, &stub_cb, &s);
+	input.command = ROTATION_PAUSE;
+	rotation_step(&r, &c, 18300, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && r.waiting && r.paused);
+	s.counts[DISPLAY_HAZARDS] = 1;
+	rotation_step(&r, &c, 18400, new_alert, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_HAZARDS);
+	input.command = ROTATION_NONE;
+	rotation_step(&r, &c, 27400, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && r.waiting && r.paused);
+	rotation_step(&r, &c, 40000, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && r.waiting);
+	s.counts[DISPLAY_RADAR] = 19;
+	rotation_step(&r, &c, 40100, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_RADAR && !r.waiting && r.paused && !r.screen && r.started_ms == 40100);
+
+	config_set_display_shown(&c, DISPLAY_RADAR, false);
+	input.command = ROTATION_PREVIOUS;
+	rotation_step(&r, &c, 40200, input, &stub_cb, &s);
+	CHECK(r.display == DISPLAY_CURRENT && !r.waiting);
+}
+
 static void test_live_pause_and_resume(void)
 {
 	Config c = { 0 };
@@ -295,6 +337,7 @@ int main(void)
 	test_hazards_finish_to_empty_and_return();
 	test_multiscreen_advance_and_round_robin();
 	test_manual_navigation();
+	test_loading_display();
 	test_live_pause_and_resume();
 	test_alert_interrupts_paused_display();
 	test_paused_display_unavailable();

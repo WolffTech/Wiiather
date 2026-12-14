@@ -79,21 +79,6 @@ static const char *const speed_names[SPEED_COUNT] = {
 	[SPEED_VERY_SLOW] = "Very Slow",
 };
 
-static const char *const display_names[DISPLAY_COUNT] = {
-	[DISPLAY_HAZARDS] = "Hazards",
-	[DISPLAY_CURRENT] = "Current Conditions",
-	[DISPLAY_LATEST_OBSERVATIONS] = "Latest Obs.",
-	[DISPLAY_HOURLY] = "Hourly Forecast",
-	[DISPLAY_HOURLY_GRAPH] = "Hourly Graph",
-	[DISPLAY_TRAVEL] = "Travel Forecast",
-	[DISPLAY_REGIONAL] = "Regional Forecast",
-	[DISPLAY_LOCAL] = "Local Forecast",
-	[DISPLAY_EXTENDED] = "Extended Forecast",
-	[DISPLAY_ALMANAC] = "Almanac",
-	[DISPLAY_SPC_OUTLOOK] = "SPC Outlook",
-	[DISPLAY_RADAR] = "Local Radar",
-};
-
 SettingsMenu settings_menu_make(void)
 {
 	return (SettingsMenu){ .page = PAGE_MAIN };

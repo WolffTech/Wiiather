@@ -8,8 +8,11 @@
 #include "screens.h"
 #include "util/rotation.h"
 
+extern const char *const display_names[DISPLAY_COUNT];
+
 // Formatted data for every display, rebuilt when the weather changes.
 typedef struct {
+	uint32_t loading_displays;
 	bool has_current;
 	bool stale;
 	CurrentConditionsText current;

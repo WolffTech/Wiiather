@@ -182,7 +182,8 @@ typedef struct {
 	u32 generation; // weather_radar's, for the images in the textures
 	size_t count; // images in the textures, oldest first
 	time_t times[RADAR_IMAGES]; // UTC
-	bool stale;
+	size_t downloading, total;
+	bool retrying, stale;
 	bool has_utc_offset;
 	long utc_offset; // RTC minus UTC, for the images' local times
 	int map_x, map_y; // radar map pixel at the main area's top-left

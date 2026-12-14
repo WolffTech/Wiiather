@@ -15,5 +15,7 @@ typedef struct {
 	time_t attempted, succeeded, next;
 } DisplayDiagnostic;
 
+uint32_t loading_displays(const WeatherSnapshot *snap);
+
 DisplayDiagnostic display_diagnostic(const Config *config, const WeatherSnapshot *snap, DisplayId id,
 	size_t screens, size_t items);
