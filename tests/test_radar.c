@@ -51,6 +51,56 @@ static void test_listing(void)
 	CHECK(times.times[0] == utc(2026, 10, 15, 23, 45));
 }
 
+static void test_progressive_loop(void)
+{
+	static RadarImages cache, loop;
+	static RadarImage image;
+	RadarTimes times = { .count = RADAR_IMAGES };
+	time_t now = utc(2026, 10, 16, 0, 10);
+	for (size_t i = 0; i < RADAR_IMAGES; i++)
+		times.times[i] = now - (RADAR_IMAGES - 1 - i) * RADAR_INTERVAL_SECONDS;
+	RadarTimes missing = radar_missing(&times, &cache);
+	CHECK(missing.count == RADAR_IMAGES);
+	CHECK(!radar_publish(&loop, &cache, now));
+	for (size_t i = missing.count; i > 0; i--) {
+		if (i == 3)
+			continue;
+		image.time = missing.times[i - 1];
+		radar_store(&cache, &image);
+		CHECK(radar_publish(&loop, &cache, now) == (i > 3));
+		CHECK(loop.count == (i > 3 ? RADAR_IMAGES + 1 - i : 3));
+		CHECK(loop.images[loop.count - 1].time == now);
+	}
+	missing = radar_missing(&times, &cache);
+	CHECK(missing.count == 1 && missing.times[0] == times.times[2]);
+	image.time = missing.times[0];
+	radar_store(&cache, &image);
+	CHECK(radar_publish(&loop, &cache, now));
+	CHECK(loop.count == RADAR_IMAGES);
+	for (size_t i = 0; i < loop.count; i++)
+		CHECK(loop.images[i].time == times.times[i]);
+	CHECK(!radar_missing(&times, &cache).count);
+	CHECK(!radar_publish(&loop, &cache, now));
+
+	image.time = now + 2 * RADAR_INTERVAL_SECONDS;
+	radar_store(&cache, &image);
+	CHECK(!radar_publish(&loop, &cache, image.time));
+	CHECK(loop.count == RADAR_IMAGES && loop.images[5].time == now);
+	image.time = now + RADAR_INTERVAL_SECONDS;
+	radar_store(&cache, &image);
+	CHECK(radar_publish(&loop, &cache, now + 600));
+	CHECK(loop.count == RADAR_IMAGES && loop.images[0].time == times.times[2]);
+	CHECK(loop.images[5].time == now + 600);
+
+	image.time = now + 1500;
+	radar_store(&cache, &image);
+	CHECK(!radar_stale(&loop, now + 600 + RADAR_STALE_SECONDS - 1));
+	CHECK(radar_stale(&loop, now + 600 + RADAR_STALE_SECONDS));
+	CHECK(!radar_publish(&loop, &cache, now + 600 + RADAR_STALE_SECONDS - 1));
+	CHECK(radar_publish(&loop, &cache, now + 600 + RADAR_STALE_SECONDS));
+	CHECK(loop.count == 1 && loop.images[0].time == image.time);
+}
+
 static void test_crop(void)
 {
 	RadarCrop crop;
@@ -142,6 +192,7 @@ static void test_time_label(void)
 int main(void)
 {
 	test_listing();
+	test_progressive_loop();
 	test_crop();
 	test_colors();
 	test_map_origin();

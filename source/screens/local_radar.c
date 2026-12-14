@@ -1,6 +1,7 @@
 // Port of ws4kp's Local Radar (radar.mjs, radar.ejs, _radar.scss): the
 // newest composite images, stretched over the radar map and looped.
 #include <grrlib.h>
+#include <stdio.h>
 
 #include "render/gfx.h"
 #include "screens.h"
@@ -39,8 +40,13 @@ void radar_view_prepare(const WeatherSnapshot *snap, RadarView *out)
 	radar_map_origin(snap->location.lat, snap->location.lon, &out->map_x, &out->map_y);
 }
 
-void radar_view_update(RadarView *view)
+void radar_view_update(const WeatherSnapshot *snap, RadarView *view)
 {
+	const WeatherReports *reports = &snap->reports;
+	view->downloading = reports->radar_image;
+	view->total = reports->radar_total;
+	view->retrying = reports->radar.error[0] != 0;
+	view->stale = reports->radar_stale;
 	static RadarImages images; // too large for the stack
 	if (!weather_radar(&view->generation, &images))
 		return;
@@ -69,7 +75,7 @@ bool radar_view_ready(const RadarView *view)
 	return view->count > 0 && view->has_utc_offset;
 }
 
-static void header(time_t local)
+static void header(const RadarView *view, size_t image)
 {
 	gfx_text(&title_style, 155, 26, ALIGN_LEFT, "Local");
 	gfx_text(&title_style, 155, 61, ALIGN_LEFT, "Radar");
@@ -84,9 +90,11 @@ static void header(time_t local)
 		GRRLIB_Rectangle(SCALE_LEFT + SCALE_BORDER + i * step, SCALE_TOP + SCALE_BORDER, SCALE_BOX_WIDTH,
 			SCALE_BOX_HEIGHT, scale_colors[i], true);
 
-	char label[12];
-	radar_time_label(local, label);
-	gfx_text(&time_style, SCALE_CENTER, 78, ALIGN_CENTER, label);
+	if (radar_view_ready(view)) {
+		char label[12];
+		radar_time_label(view->times[image] + view->utc_offset, label);
+		gfx_text(&time_style, SCALE_CENTER, 78, ALIGN_CENTER, label);
+	}
 }
 
 void radar_view_draw(const RadarView *view, size_t image)
@@ -94,11 +102,28 @@ void radar_view_draw(const RadarView *view, size_t image)
 	gfx_image(IMG_BACKGROUND_4, 0, 0);
 	gfx_clip(0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
 	gfx_map(MAP_RADAR, view->map_x, view->map_y, 1, 0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
-	// Stretched over the main area without smoothing, like ws4kp's canvas.
-	f32 sx = (f32)SCREEN_WIDTH / RADAR_WIDTH, sy = (f32)MAIN_HEIGHT / RADAR_HEIGHT;
-	GRRLIB_DrawPart(RADAR_WIDTH * (sx - 1) / 2, MAIN_TOP + RADAR_HEIGHT * (sy - 1) / 2, 0, 0, RADAR_WIDTH,
-		RADAR_HEIGHT, textures[image], 0, sx, sy, RGBA_WHITE);
+	if (radar_view_ready(view)) {
+		// Stretched over the main area without smoothing, like ws4kp's canvas.
+		f32 sx = (f32)SCREEN_WIDTH / RADAR_WIDTH, sy = (f32)MAIN_HEIGHT / RADAR_HEIGHT;
+		GRRLIB_DrawPart(RADAR_WIDTH * (sx - 1) / 2, MAIN_TOP + RADAR_HEIGHT * (sy - 1) / 2, 0, 0, RADAR_WIDTH,
+			RADAR_HEIGHT, textures[image], 0, sx, sy, RGBA_WHITE);
+	}
 	gfx_map(MAP_RADAR_OVERLAY, view->map_x, view->map_y, 1, 0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
 	gfx_clip_reset();
-	header(view->times[image] + view->utc_offset);
+	header(view, image);
+	if (!radar_view_ready(view)) {
+		char progress[64] = "Waiting for radar images.";
+		if (view->retrying)
+			snprintf(progress, sizeof progress, "Retrying shortly.");
+		else if (view->downloading)
+			snprintf(progress, sizeof progress, "Downloading image %zu of %zu.", view->downloading, view->total);
+		GRRLIB_Rectangle(0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT, 0x001040B0, true);
+		status_message_draw(view->retrying ? "Radar unavailable" : "Loading Radar", progress);
+	} else if (view->stale) {
+		static const TextStyle warning = { FONT_STAR4000_24, RGBA_YELLOW, true, true, 0 };
+		char message[64];
+		snprintf(message, sizeof message, "Radar data is at least %d minutes old", RADAR_STALE_SECONDS / 60);
+		GRRLIB_Rectangle(0, MAIN_TOP, SCREEN_WIDTH, 34, 0x001040E0, true);
+		gfx_text(&warning, SCREEN_WIDTH / 2, MAIN_TOP + 2, ALIGN_CENTER, message);
+	}
 }

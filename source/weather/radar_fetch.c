@@ -9,7 +9,7 @@
 #define ARCHIVE "https://mesonet.agron.iastate.edu/archive/data"
 // ws4kp also reads the previous day's listing this soon after midnight, when
 // the newest images may still be filed under it.
-#define PREVIOUS_DAY_SECONDS (RADAR_IMAGES * 5 * 60)
+#define PREVIOUS_DAY_SECONDS (RADAR_IMAGES * RADAR_INTERVAL_SECONDS)
 // The composite is 6000 pixels wide.
 #define MAX_SOURCE_WIDTH 8192
 
@@ -141,21 +141,24 @@ bool radar_fetch(double lat, double lon, time_t now, RadarImages *images, RadarR
 		return false;
 	}
 
-	static RadarImages next;
-	next.count = times.count;
-	for (size_t i = 0; i < times.count; i++) {
-		size_t old = 0;
-		while (old < images->count && images->images[old].time != times.times[i])
-			old++;
-		// ws4kp gives up on the display if any image fails.
-		if (old < images->count)
-			next.images[i] = images->images[old];
-		else {
-			request->progress(i + 1, times.count, request->context);
-			if (!get_image(lat, lon, times.times[i], &next.images[i], request))
-				return false;
+	RadarTimes missing = radar_missing(&times, images);
+	static RadarImage image;
+	for (size_t i = 0; i < missing.count; i++) {
+		if (!request->progress(i + 1, missing.count, request->context))
+			return false;
+		time_t t = missing.times[missing.count - 1 - i];
+		RadarRequest attempt = { 0 };
+		if (!get_image(lat, lon, t, &image, &attempt)) {
+			if (!request->failed_image) {
+				request->failed_image = i + 1;
+				snprintf(request->error, sizeof request->error, "%s", attempt.error);
+			}
+			if (https_host_cooling_down("mesonet.agron.iastate.edu"))
+				break;
+			continue;
 		}
+		radar_store(images, &image);
+		request->publish(images, request->context);
 	}
-	*images = next;
-	return true;
+	return !request->failed_image && !request->error[0];
 }

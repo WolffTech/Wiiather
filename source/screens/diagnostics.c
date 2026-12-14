@@ -2,6 +2,25 @@
 
 #include <stdio.h>
 
+uint32_t loading_displays(const WeatherSnapshot *snap)
+{
+	const WeatherReports *r = &snap->reports;
+	uint32_t loading = 0;
+	if (r->latest.loading)
+		loading |= 1u << DISPLAY_LATEST_OBSERVATIONS;
+	if (r->hourly.loading)
+		loading |= (1u << DISPLAY_HOURLY) | (1u << DISPLAY_HOURLY_GRAPH);
+	if (r->forecast.loading)
+		loading |= (1u << DISPLAY_LOCAL) | (1u << DISPLAY_EXTENDED);
+	if (r->travel.loading)
+		loading |= 1u << DISPLAY_TRAVEL;
+	if (r->regional_observations.loading || r->regional_forecasts.loading)
+		loading |= 1u << DISPLAY_REGIONAL;
+	if (radar_supported(snap->point.state) && (!r->radar.attempted || r->radar.loading || r->radar.error[0]))
+		loading |= 1u << DISPLAY_RADAR;
+	return loading;
+}
+
 static const char *source_name(DisplayId id)
 {
 	switch (id) {
@@ -173,6 +192,10 @@ DisplayDiagnostic display_diagnostic(const Config *config, const WeatherSnapshot
 				"Could not load weather data.");
 			snprintf(d.detail, sizeof d.detail, "%s", report->error);
 		}
+		if (id == DISPLAY_RADAR && screens && items < RADAR_IMAGES && !r->radar_stale) {
+			snprintf(summary, sizeof summary, "Showing %zu of %d images. Retrying.", items, RADAR_IMAGES);
+			return status(d, DIAG_PARTIAL, "Incomplete", summary);
+		}
 		return status(d, screens ? DIAG_OLDER : DIAG_FAILED, screens ? "Older data" : "Failed", summary);
 	}
 	if (!report->attempted)
@@ -187,6 +210,10 @@ DisplayDiagnostic display_diagnostic(const Config *config, const WeatherSnapshot
 			"Could not prepare radar images." : "No usable data for this display.");
 	if (id == DISPLAY_CURRENT && snap->observation.stale) {
 		snprintf(summary, sizeof summary, "Observation is over %d minutes old.", OBS_STALE_SECONDS / 60);
+		return status(d, DIAG_OLDER, "Older data", summary);
+	}
+	if (id == DISPLAY_RADAR && r->radar_stale) {
+		snprintf(summary, sizeof summary, "Newest radar image is at least %d minutes old.", RADAR_STALE_SECONDS / 60);
 		return status(d, DIAG_OLDER, "Older data", summary);
 	}
 	if (id == DISPLAY_RADAR && items < RADAR_IMAGES)

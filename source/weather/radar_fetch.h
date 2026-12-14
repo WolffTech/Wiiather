@@ -7,12 +7,13 @@
 #include "radar.h"
 
 typedef struct {
-	void (*progress)(size_t image, size_t total, void *context);
+	bool (*progress)(size_t image, size_t total, void *context);
+	void (*publish)(const RadarImages *cache, void *context);
 	void *context;
+	size_t failed_image;
 	char error[128];
 } RadarRequest;
 
 // Updates `images` to the newest composites cropped around the location,
-// reusing images it already holds for the same location. `now` is UTC. On
-// failure, `images` is left unchanged.
+// reusing images it already holds for the same location. `now` is UTC.
 bool radar_fetch(double lat, double lon, time_t now, RadarImages *images, RadarRequest *request);

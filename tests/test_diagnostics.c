@@ -19,6 +19,7 @@ static void test_radar(void)
 {
 	FetchReport *r = &snap.reports.radar;
 	check(DISPLAY_RADAR, 0, 0, DIAG_WAITING);
+	assert(loading_displays(&snap) == (1u << DISPLAY_RADAR));
 	fetch_begin(r, 100, 600);
 	snap.reports.radar_image = 4;
 	snap.reports.radar_total = 6;
@@ -28,16 +29,23 @@ static void test_radar(void)
 	d = check(DISPLAY_RADAR, 0, 0, DIAG_FAILED);
 	assert(strstr(d.detail, "4 of 6") && strstr(d.detail, "timed out"));
 	assert(d.attempted == 100 && !d.succeeded && d.next == 700);
+	d = check(DISPLAY_RADAR, RADAR_STEPS, 3, DIAG_PARTIAL);
+	assert(d.in_rotation && strstr(d.summary, "3 of 6") && strstr(d.detail, "timed out"));
 
 	fetch_begin(r, 700, 600);
 	fetch_finish(r, 720, NULL);
 	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_READY);
 	assert(d.succeeded == 720 && !strstr(d.detail, "timed out"));
+	snap.reports.radar_stale = true;
+	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_OLDER);
+	assert(d.in_rotation && strstr(d.summary, "20 minutes"));
+	snap.reports.radar_stale = false;
 	fetch_begin(r, 1300, 600);
 	fetch_finish(r, 1320, "HTTP 503");
 	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_OLDER);
 	assert(d.succeeded == 720 && d.attempted == 1300 && strstr(d.detail, "503"));
 	strcpy(snap.point.state, "AK");
+	assert(!(loading_displays(&snap) & (1u << DISPLAY_RADAR)));
 	check(DISPLAY_RADAR, 0, 0, DIAG_SKIPPED);
 	strcpy(snap.point.state, "MI");
 }
@@ -59,6 +67,7 @@ static void test_outlook(void)
 	d = check(DISPLAY_SPC_OUTLOOK, 1, 2, DIAG_PARTIAL);
 	assert(d.in_rotation);
 	fetch_begin(&days[2], 520, 3600);
+	assert(!(loading_displays(&snap) & (1u << DISPLAY_SPC_OUTLOOK)));
 	check(DISPLAY_SPC_OUTLOOK, 0, 2, DIAG_LOADING);
 	fetch_finish(&days[2], 530, NULL);
 	d = check(DISPLAY_SPC_OUTLOOK, 0, 3, DIAG_SKIPPED);
@@ -90,7 +99,10 @@ static void test_regional(void)
 static void test_shared_sources(void)
 {
 	fetch_begin(&snap.reports.forecast, 100, 1800);
+	uint32_t forecasts = (1u << DISPLAY_LOCAL) | (1u << DISPLAY_EXTENDED);
+	assert((loading_displays(&snap) & forecasts) == forecasts);
 	fetch_finish(&snap.reports.forecast, 110, NULL);
+	assert(!(loading_displays(&snap) & forecasts));
 	check(DISPLAY_LOCAL, 2, 0, DIAG_READY);
 	check(DISPLAY_EXTENDED, 0, 0, DIAG_FAILED);
 	config_set_display_shown(&config, DISPLAY_EXTENDED, false);

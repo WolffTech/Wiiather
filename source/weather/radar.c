@@ -72,6 +72,67 @@ size_t radar_add_listing(RadarTimes *times, const char *html)
 	return found;
 }
 
+RadarTimes radar_missing(const RadarTimes *times, const RadarImages *cache)
+{
+	RadarTimes missing = { 0 };
+	for (size_t i = 0; i < times->count; i++) {
+		time_t t = times->times[i];
+		if (cache->count == RADAR_IMAGES && t < cache->images[0].time)
+			continue;
+		size_t j = 0;
+		while (j < cache->count && cache->images[j].time != t)
+			j++;
+		if (j == cache->count)
+			missing.times[missing.count++] = t;
+	}
+	return missing;
+}
+
+void radar_store(RadarImages *cache, const RadarImage *image)
+{
+	size_t i = cache->count;
+	while (i && cache->images[i - 1].time > image->time)
+		i--;
+	if (i && cache->images[i - 1].time == image->time)
+		return;
+	if (cache->count == RADAR_IMAGES) {
+		if (!i)
+			return;
+		memmove(cache->images, cache->images + 1, (i - 1) * sizeof *image);
+		cache->images[i - 1] = *image;
+	} else {
+		memmove(cache->images + i + 1, cache->images + i, (cache->count - i) * sizeof *image);
+		cache->images[i] = *image;
+		cache->count++;
+	}
+}
+
+bool radar_stale(const RadarImages *loop, time_t now)
+{
+	return loop->count && now - loop->images[loop->count - 1].time >= RADAR_STALE_SECONDS;
+}
+
+bool radar_publish(RadarImages *loop, const RadarImages *cache, time_t now)
+{
+	if (!cache->count)
+		return false;
+	size_t start = cache->count - 1;
+	while (start && cache->images[start].time - cache->images[start - 1].time == RADAR_INTERVAL_SECONDS)
+		start--;
+	size_t count = cache->count - start;
+	if (loop->count) {
+		time_t previous = loop->images[loop->count - 1].time;
+		time_t newest = cache->images[cache->count - 1].time;
+		if (newest < previous || (newest == previous && count <= loop->count))
+			return false;
+		if (count < loop->count && !radar_stale(loop, now))
+			return false;
+	}
+	memcpy(loop->images, &cache->images[start], count * sizeof loop->images[0]);
+	loop->count = count;
+	return true;
+}
+
 static double coerce(double low, double value, double high)
 {
 	return fmax(fmin(value, high), low);

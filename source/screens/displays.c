@@ -10,6 +10,21 @@
 #define REGIONAL_SCREEN_MS 9000
 #define SPC_OUTLOOK_MS 9000
 
+const char *const display_names[DISPLAY_COUNT] = {
+	[DISPLAY_HAZARDS] = "Hazards",
+	[DISPLAY_CURRENT] = "Current Conditions",
+	[DISPLAY_LATEST_OBSERVATIONS] = "Latest Obs.",
+	[DISPLAY_HOURLY] = "Hourly Forecast",
+	[DISPLAY_HOURLY_GRAPH] = "Hourly Graph",
+	[DISPLAY_TRAVEL] = "Travel Forecast",
+	[DISPLAY_REGIONAL] = "Regional Forecast",
+	[DISPLAY_LOCAL] = "Local Forecast",
+	[DISPLAY_EXTENDED] = "Extended Forecast",
+	[DISPLAY_ALMANAC] = "Almanac",
+	[DISPLAY_SPC_OUTLOOK] = "SPC Outlook",
+	[DISPLAY_RADAR] = "Local Radar",
+};
+
 typedef struct {
 	size_t (*screen_count)(const DisplayData *d);
 	u32 (*screen_ms)(const DisplayData *d, size_t screen);
@@ -309,7 +324,8 @@ void displays_tick(const WeatherSnapshot *snap, DisplayData *data)
 		hourly_view_prepare(snap, &data->hourly);
 	if (hourly_graph_view_outdated(&data->hourly_graph))
 		hourly_graph_view_prepare(snap, &data->hourly_graph);
-	radar_view_update(&data->radar);
+	data->loading_displays = loading_displays(snap);
+	radar_view_update(snap, &data->radar);
 }
 
 static size_t display_screen_count(DisplayId id, const void *ctx)
@@ -337,7 +353,11 @@ void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 n
 		display_screen_ms,
 		display_on_finish,
 	};
-	RotationInput input = { command, data->hazards.new_alert && data->hazards.shown_count > 0 };
+	RotationInput input = {
+		.command = command,
+		.new_alert = data->hazards.new_alert && data->hazards.shown_count > 0,
+		.loading_displays = data->loading_displays,
+	};
 	data->hazards.new_alert = false;
 	rotation_step(r, config, now_ms, input, &callbacks, data);
 }
@@ -360,6 +380,17 @@ void rotation_indicator_draw(bool paused)
 
 void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms)
 {
+	if (r->waiting && r->display == r->selected) {
+		if (r->display == DISPLAY_RADAR)
+			radar_view_draw(&data->radar, 0);
+		else {
+			gfx_image(IMG_BACKGROUND_1, 0, 0);
+			header_draw("Wiiather", NULL, false);
+			status_message_draw(display_names[r->display], "Downloading weather data.");
+		}
+		header_logo_draw();
+		return;
+	}
 	if (r->active && r->screen < screen_count(data, r->display, config)) {
 		const Display *d = &displays[r->display];
 		screen_elapsed_ms = rotation_ms - r->started_ms;

@@ -98,10 +98,20 @@ press A to save.
 
 While rotation is paused, weather data keeps updating, radar keeps looping,
 and forecasts still scroll or cycle through their pages. Left and right
-skip disabled displays and those without data, and keep rotation paused.
+keep rotation paused and let you visit enabled displays that are still
+downloading observations or forecasts. Automatic rotation skips them
+until they have data.
 New alerts temporarily show the Hazards display, then Wiiather returns to
 the display you were watching. Rotation starts automatically each time
 you launch Wiiather.
+
+Use left or right to visit **Local Radar** while it loads, then press down
+to stay on the map. The newest image loads first and enters rotation as a
+still image. As earlier images arrive, Wiiather animates up to six
+consecutive images in time order. During updates, the previous loop stays
+visible while new images download. Wiiather keeps successful downloads
+and schedules a retry after one minute if an image fails. A warning on
+the map indicates that the newest visible image is at least 20 minutes old.
 
 In the settings menu, use the D-pad to move, A to select and B to go back.
 The displays pause while the menu is open, and changes are saved when it

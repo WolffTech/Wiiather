@@ -10,6 +10,7 @@ typedef enum { ROTATION_NONE, ROTATION_PREVIOUS, ROTATION_NEXT, ROTATION_PAUSE, 
 typedef struct {
 	RotationCommand command;
 	bool new_alert;
+	uint32_t loading_displays;
 } RotationInput;
 
 typedef struct {
@@ -18,6 +19,7 @@ typedef struct {
 	size_t screen;
 	uint32_t started_ms;
 	bool active;
+	bool waiting;
 	bool paused;
 } Rotation;
 
