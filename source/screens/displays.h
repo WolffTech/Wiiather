@@ -37,8 +37,9 @@ void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 n
 
 // `rotation_ms` is the clock given to rotation_update; `now_ms` drives the
 // icon animations.
-void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms,
-	bool show_indicator);
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms);
+
+void rotation_indicator_draw(bool paused);
 
 // Whether the current display shows the bottom bar (ws4kp's okToDrawCurrentConditions).
 bool displays_scroll_visible(const Rotation *r);

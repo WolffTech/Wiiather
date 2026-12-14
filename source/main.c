@@ -168,8 +168,10 @@ int main(int argc, char **argv)
 			}
 			if (now_ms - indicator_started_ms >= 1500)
 				show_indicator = false;
-			displays_draw(&rotation, &data, &config, rotation_ms, now_ms, show_indicator);
+			displays_draw(&rotation, &data, &config, rotation_ms, now_ms);
 			scroll_bar_draw(&scroll_bar, &data, displays_scroll_visible(&rotation), config.bottom_bar, rotation_ms);
+			if (show_indicator && rotation.active)
+				rotation_indicator_draw(rotation.paused);
 		} else {
 			gfx_image(IMG_BACKGROUND_1, 0, 0);
 			header_draw("Current", "Conditions", true);

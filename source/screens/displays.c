@@ -312,32 +312,30 @@ void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 n
 	rotation_step(r, config, now_ms, input, &callbacks, data);
 }
 
-static void rotation_indicator_draw(bool paused, bool hazards)
+void rotation_indicator_draw(bool paused)
 {
-	f32 x = hazards ? 36 : 72;
-	GRRLIB_Rectangle(x, 40, 40, 40, 0x001040FF, true);
-	GRRLIB_Rectangle(x, 40, 40, 40, RGBA_WHITE, false);
+	const f32 x = SCREEN_WIDTH - 51;
+	const f32 y = SCREEN_HEIGHT - 56;
+	GRRLIB_Rectangle(x, y, 26, 26, 0x001040FF, true);
+	GRRLIB_Rectangle(x, y, 26, 26, RGBA_WHITE, false);
 	if (paused) {
-		GRRLIB_Rectangle(x + 11, 49, 6, 22, RGBA_YELLOW, true);
-		GRRLIB_Rectangle(x + 23, 49, 6, 22, RGBA_YELLOW, true);
+		GRRLIB_Rectangle(x + 7, y + 6, 4, 14, RGBA_YELLOW, true);
+		GRRLIB_Rectangle(x + 15, y + 6, 4, 14, RGBA_YELLOW, true);
 	} else {
-		guVector triangle[] = { { x + 12, 48, 0 }, { x + 32, 60, 0 }, { x + 12, 72, 0 } };
+		guVector triangle[] = { { x + 8, y + 5, 0 }, { x + 21, y + 13, 0 }, { x + 8, y + 21, 0 } };
 		u32 colors[] = { RGBA_YELLOW, RGBA_YELLOW, RGBA_YELLOW };
 		GRRLIB_NGoneFilled(triangle, colors, 3);
 	}
 }
 
-void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms,
-	bool show_indicator)
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms)
 {
 	if (r->active && r->screen < screen_count(data, r->display, config)) {
 		const Display *d = &displays[r->display];
 		screen_elapsed_ms = rotation_ms - r->started_ms;
 		d->draw(data, r->screen, now_ms);
 		// Hazards fill the screen without a header.
-		if (show_indicator)
-			rotation_indicator_draw(r->paused, r->display == DISPLAY_HAZARDS);
-		else if (d->draw != hazards_display_draw)
+		if (d->draw != hazards_display_draw)
 			header_logo_draw();
 		return;
 	}
