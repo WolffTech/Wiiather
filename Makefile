@@ -109,6 +109,7 @@ validate-grids:
 	python3 tools/validate_grids.py "$(WS4KP)"
 
 $(BUILD)/host/test_home: source/weather/home.c
+$(BUILD)/host/test_startup: source/util/startup_timing.c
 
 $(BUILD)/host/%: tests/%.c $(TEST_LIB) $(wildcard source/*.h source/net/*.h source/weather/*.h source/util/*.h)
 	@mkdir -p $(dir $@)
@@ -149,6 +150,10 @@ $(OFILES_SOURCES) : $(HFILES)
 	$(bin2o)
 
 %.pem.o	%_pem.h :	%.pem
+	@echo $(notdir $<)
+	$(bin2o)
+
+%.pcm.o	%_pcm.h :	%.pcm
 	@echo $(notdir $<)
 	$(bin2o)
 
