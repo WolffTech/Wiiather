@@ -28,11 +28,17 @@ static void test_radar(void)
 	d = check(DISPLAY_RADAR, 0, 0, DIAG_FAILED);
 	assert(strstr(d.detail, "4 of 6") && strstr(d.detail, "timed out"));
 	assert(d.attempted == 100 && !d.succeeded && d.next == 700);
+	d = check(DISPLAY_RADAR, RADAR_STEPS, 3, DIAG_PARTIAL);
+	assert(d.in_rotation && strstr(d.summary, "3 of 6") && strstr(d.detail, "timed out"));
 
 	fetch_begin(r, 700, 600);
 	fetch_finish(r, 720, NULL);
 	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_READY);
 	assert(d.succeeded == 720 && !strstr(d.detail, "timed out"));
+	snap.reports.radar_stale = true;
+	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_OLDER);
+	assert(d.in_rotation && strstr(d.summary, "20 minutes"));
+	snap.reports.radar_stale = false;
 	fetch_begin(r, 1300, 600);
 	fetch_finish(r, 1320, "HTTP 503");
 	d = check(DISPLAY_RADAR, RADAR_STEPS, RADAR_IMAGES, DIAG_OLDER);

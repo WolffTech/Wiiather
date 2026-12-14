@@ -309,7 +309,7 @@ void displays_tick(const WeatherSnapshot *snap, DisplayData *data)
 		hourly_view_prepare(snap, &data->hourly);
 	if (hourly_graph_view_outdated(&data->hourly_graph))
 		hourly_graph_view_prepare(snap, &data->hourly_graph);
-	radar_view_update(&data->radar);
+	radar_view_update(snap, &data->radar);
 }
 
 static size_t display_screen_count(DisplayId id, const void *ctx)

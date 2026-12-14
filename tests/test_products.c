@@ -76,7 +76,8 @@ static void test_reenable(void)
 	CHECK(!product_fetch_due(&products.forecast, false, 0));
 	CHECK(!product_fetch_due(&products.hourly, false, 0));
 	CHECK(!product_fetch_due(&products.radar, false, 0));
-	CHECK(product_fetch_due(&products.radar, true, 0));
+	CHECK(!product_fetch_due(&products.radar, true, 0));
+	CHECK(product_fetch_due(&products.radar, false, REFRESH_SECONDS));
 }
 
 static void test_round(DisplayId display)

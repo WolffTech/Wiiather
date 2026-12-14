@@ -182,6 +182,7 @@ typedef struct {
 	u32 generation; // weather_radar's, for the images in the textures
 	size_t count; // images in the textures, oldest first
 	time_t times[RADAR_IMAGES]; // UTC
+	bool stale;
 	bool has_utc_offset;
 	long utc_offset; // RTC minus UTC, for the images' local times
 	int map_x, map_y; // radar map pixel at the main area's top-left
@@ -189,7 +190,7 @@ typedef struct {
 
 void radar_view_prepare(const WeatherSnapshot *snap, RadarView *out);
 // Loads new images into the textures. Call every frame.
-void radar_view_update(RadarView *view);
+void radar_view_update(const WeatherSnapshot *snap, RadarView *view);
 bool radar_view_ready(const RadarView *view);
 void radar_view_draw(const RadarView *view, size_t image);
 

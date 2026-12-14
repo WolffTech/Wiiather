@@ -10,6 +10,8 @@ bool radar_supported(const char *state);
 
 // ws4kp's dopplerRadarImageMax.
 #define RADAR_IMAGES 6
+#define RADAR_INTERVAL_SECONDS (5 * 60)
+#define RADAR_STALE_SECONDS (20 * 60)
 
 // The part of Iowa Environmental Mesonet's national composite around the
 // location (RADAR_SOURCE_SIZE), which ws4kp stretches over the main area.
@@ -41,6 +43,10 @@ typedef struct {
 // Adds the time of each n0r_YYYYMMDDHHMM.png linked from a directory
 // listing. Returns how many links it found.
 size_t radar_add_listing(RadarTimes *times, const char *html);
+RadarTimes radar_missing(const RadarTimes *times, const RadarImages *cache);
+void radar_store(RadarImages *cache, const RadarImage *image);
+bool radar_stale(const RadarImages *loop, time_t now);
+bool radar_publish(RadarImages *loop, const RadarImages *cache, time_t now);
 
 // Which composite pixel each crop pixel shows, -1 past the edge of ws4kp's
 // canvas. Rows only increase, so the composite can be decoded top down.

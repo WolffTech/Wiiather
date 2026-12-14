@@ -39,6 +39,7 @@ typedef struct {
 	FetchReport travel, regional_observations, regional_forecasts;
 	FetchReport spc[SPC_DAYS];
 	size_t radar_image, radar_total;
+	bool radar_stale;
 } WeatherReports;
 
 typedef struct {

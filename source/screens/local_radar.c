@@ -1,6 +1,7 @@
 // Port of ws4kp's Local Radar (radar.mjs, radar.ejs, _radar.scss): the
 // newest composite images, stretched over the radar map and looped.
 #include <grrlib.h>
+#include <stdio.h>
 
 #include "render/gfx.h"
 #include "screens.h"
@@ -39,8 +40,9 @@ void radar_view_prepare(const WeatherSnapshot *snap, RadarView *out)
 	radar_map_origin(snap->location.lat, snap->location.lon, &out->map_x, &out->map_y);
 }
 
-void radar_view_update(RadarView *view)
+void radar_view_update(const WeatherSnapshot *snap, RadarView *view)
 {
+	view->stale = snap->reports.radar_stale;
 	static RadarImages images; // too large for the stack
 	if (!weather_radar(&view->generation, &images))
 		return;
@@ -101,4 +103,11 @@ void radar_view_draw(const RadarView *view, size_t image)
 	gfx_map(MAP_RADAR_OVERLAY, view->map_x, view->map_y, 1, 0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
 	gfx_clip_reset();
 	header(view->times[image] + view->utc_offset);
+	if (view->stale) {
+		static const TextStyle warning = { FONT_STAR4000_24, RGBA_YELLOW, true, true, 0 };
+		char message[64];
+		snprintf(message, sizeof message, "Radar data is at least %d minutes old", RADAR_STALE_SECONDS / 60);
+		GRRLIB_Rectangle(0, MAIN_TOP, SCREEN_WIDTH, 34, 0x001040E0, true);
+		gfx_text(&warning, SCREEN_WIDTH / 2, MAIN_TOP + 2, ALIGN_CENTER, message);
+	}
 }

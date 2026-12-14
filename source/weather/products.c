@@ -14,6 +14,7 @@ void products_configure(WeatherProducts *products, const Config *config)
 {
 	products->forecast.interval = FORECAST_SECONDS;
 	products->hourly.interval = FORECAST_SECONDS;
+	products->radar.interval = REFRESH_SECONDS;
 	set_enabled(&products->forecast.state, config_display_shown(config, DISPLAY_LOCAL) ||
 		config_display_shown(config, DISPLAY_EXTENDED));
 	set_enabled(&products->hourly.state, config_display_shown(config, DISPLAY_HOURLY) ||

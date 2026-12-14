@@ -108,12 +108,26 @@ static void update_utc_offset(void)
 	shared.has_utc_offset = true;
 }
 
-static void radar_progress(size_t image, size_t total, void *context)
+static bool radar_progress(size_t image, size_t total, void *context)
+{
+	if (!lock_current(*(u32 *)context))
+		return false;
+	bool enabled = products.radar.state != PRODUCT_DISABLED;
+	shared.reports.radar_image = image;
+	shared.reports.radar_total = total;
+	LWP_MutexUnlock(lock);
+	return enabled;
+}
+
+static void publish_radar(const RadarImages *cache, void *context)
 {
 	if (!lock_current(*(u32 *)context))
 		return;
-	shared.reports.radar_image = image;
-	shared.reports.radar_total = total;
+	time_t now = time(NULL);
+	if (radar_publish(&shared_radar, cache, now - shared.utc_offset)) {
+		radar_generation++;
+		shared.reports.radar.succeeded = now;
+	}
 	LWP_MutexUnlock(lock);
 }
 
@@ -121,33 +135,35 @@ static void radar_progress(size_t image, size_t total, void *context)
 // refresh if a later one fails, and reused as they slide back in time.
 static void refresh_radar(const Location *loc, u32 version)
 {
-	static RadarImages images; // for `images_version`'s location
-	static u32 images_version;
-	if (images_version != version) {
-		images_version = version;
-		images.count = 0;
+	static RadarImages cache; // for `cache_version`'s location
+	static u32 cache_version;
+	if (cache_version != version) {
+		cache_version = version;
+		cache.count = 0;
 	}
 	time_t utc, rtc;
-	RadarRequest request = { .progress = radar_progress, .context = &version };
+	RadarRequest request = { .progress = radar_progress, .publish = publish_radar, .context = &version };
 	bool ok = false;
 	if (https_last_date(&utc, &rtc))
-		ok = radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &images, &request);
+		ok = radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &cache, &request);
 	else
 		snprintf(request.error, sizeof request.error, "No server time for radar.");
+	publish_radar(&cache, &version);
 	if (!lock_current(version))
 		return;
-	fetch_finish(&shared.reports.radar, time(NULL), ok ? NULL : request.error);
-	if (!ok) {
-		LWP_MutexUnlock(lock);
-		return;
+	time_t now = time(NULL);
+	FetchReport *report = &shared.reports.radar;
+	if (ok && cache.count && shared_radar.count &&
+		cache.images[cache.count - 1].time > shared_radar.images[shared_radar.count - 1].time) {
+		ok = false;
+		snprintf(request.error, sizeof request.error, "Waiting for consecutive radar images.");
 	}
-	bool changed = shared_radar.count != images.count;
-	for (size_t i = 0; !changed && i < images.count; i++)
-		changed = shared_radar.images[i].time != images.images[i].time;
-	if (changed) {
-		shared_radar = images;
-		radar_generation++;
-	}
+	fetch_finish(report, now, ok ? NULL : request.error);
+	if (!ok)
+		shared.reports.radar_image = request.failed_image;
+	unsigned delay = ok && shared_radar.count == RADAR_IMAGES ? REFRESH_SECONDS : RETRY_SECONDS;
+	products.radar.next = ticks_to_secs(gettime()) + delay;
+	report->next = now + delay;
 	LWP_MutexUnlock(lock);
 }
 
@@ -459,7 +475,7 @@ static void *worker(void *arg)
 			next_ca_rescue = now + secs_to_ticks(CA_RESCUE_SECONDS);
 			if (ca_update_check(true)) {
 				next_alerts = next_refresh = now;
-				products.forecast.next = products.hourly.next = 0;
+				products.forecast.next = products.hourly.next = products.radar.next = 0;
 			}
 		} else if (now >= next_ca_check) {
 			ca_update_check(false);
@@ -485,7 +501,7 @@ static void *worker(void *arg)
 			seen_version = version;
 			home = (HomeGrid){ .location = loc };
 			next_alerts = next_refresh = gettime();
-			products.forecast.next = products.hourly.next = 0;
+			products.forecast.next = products.hourly.next = products.radar.next = 0;
 		}
 		// Alerts first so the Hazards display can lead the first rotation.
 		if (gettime() >= next_alerts) {
@@ -509,7 +525,6 @@ static void *worker(void *arg)
 			time_t next = time(NULL) + delay;
 			shared.reports.current.next = next;
 			shared.reports.latest.next = next;
-			shared.reports.radar.next = next;
 			LWP_MutexUnlock(lock);
 		}
 
@@ -627,6 +642,7 @@ void weather_snapshot(WeatherSnapshot *out)
 	if (spc_drop_expired(&shared.spc_outlook, rtc - spc_clock_offset))
 		shared.generation++;
 	*out = shared;
+	out->reports.radar_stale = out->has_utc_offset && radar_stale(&shared_radar, rtc - out->utc_offset);
 	LWP_MutexUnlock(lock);
 }
 
