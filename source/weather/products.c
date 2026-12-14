@@ -1,5 +1,7 @@
 #include "products.h"
 
+#include <stdio.h>
+
 static void set_enabled(ProductState *state, bool enabled)
 {
 	if (!enabled)
@@ -56,4 +58,36 @@ bool product_round_next(ProductState *state, ProductRound *round, size_t count, 
 	if (round->index == count)
 		round->index = 0;
 	return true;
+}
+
+void fetch_begin(FetchReport *report, time_t now, unsigned interval)
+{
+	*report = (FetchReport){
+		.attempted = now,
+		.succeeded = report->succeeded,
+		.next = interval ? now + interval : 0,
+		.loading = true,
+	};
+}
+
+void fetch_finish(FetchReport *report, time_t now, const char *error)
+{
+	report->loading = false;
+	if (error)
+		snprintf(report->error, sizeof report->error, "%s", error);
+	else
+		report->succeeded = now;
+}
+
+void fetch_round_result(FetchReport *report, time_t now, bool ok, bool last)
+{
+	if (ok) {
+		report->received++;
+		report->succeeded = now;
+	}
+	if (last) {
+		report->loading = false;
+		if (!report->received)
+			snprintf(report->error, sizeof report->error, "No sites returned usable data.");
+	}
 }

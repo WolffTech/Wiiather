@@ -1,4 +1,6 @@
 #pragma once
+#include <time.h>
+
 #include "config.h"
 
 #define REFRESH_SECONDS (10 * 60)
@@ -28,3 +30,14 @@ bool product_due(ProductState *state, bool refresh);
 bool product_fetch_due(ScheduledProduct *product, bool refresh, uint64_t now);
 bool product_round_next(ProductState *state, ProductRound *round, size_t count, uint64_t now, uint64_t interval,
 	size_t *index);
+
+typedef struct {
+	time_t attempted, succeeded, next;
+	bool loading;
+	size_t received;
+	char error[80];
+} FetchReport;
+
+void fetch_begin(FetchReport *report, time_t now, unsigned interval);
+void fetch_finish(FetchReport *report, time_t now, const char *error);
+void fetch_round_result(FetchReport *report, time_t now, bool ok, bool last);

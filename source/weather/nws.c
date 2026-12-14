@@ -774,7 +774,8 @@ static SpcDay spc_features(json_t *features, double lon, double lat)
 			json_t *dn = json_object_get(props, "DN");
 			const char *type = string_field(geometry, "type");
 			json_t *items = json_object_get(geometry, "geometries");
-			if (json_array_size(features) == 1 && label && !*label && json_is_integer(dn) &&
+			bool no_storms = label && (!*label || !strcmp(label, "No Thunderstorms Forecast"));
+			if (json_array_size(features) == 1 && no_storms && json_is_integer(dn) &&
 				json_integer_value(dn) == 0 && type && !strcmp(type, "GeometryCollection") &&
 				json_is_array(items) && !json_array_size(items))
 				return result;
@@ -789,11 +790,11 @@ static SpcDay spc_features(json_t *features, double lon, double lat)
 	return result;
 }
 
-SpcDay nws_get_spc_day(double lat, double lon, size_t day)
+SpcDay nws_get_spc_day(double lat, double lon, size_t day, char *err, size_t err_len)
 {
-	char url[96], err[128];
+	char url[96];
 	snprintf(url, sizeof url, "https://www.spc.noaa.gov/products/outlook/day%zuotlk_cat.nolyr.geojson", day + 1);
-	json_t *root = get_json(url, GEOJSON, NULL, err, sizeof err);
+	json_t *root = get_json(url, GEOJSON, NULL, err, err_len);
 	SpcDay result = spc_features(json_object_get(root, "features"), lon, lat);
 	json_decref(root);
 	return result;

@@ -13,6 +13,7 @@
 
 #include "net/ca_update.h"
 #include "net/https.h"
+#include "nws.h"
 #include "products.h"
 #include "radar_fetch.h"
 
@@ -57,6 +58,10 @@ static void set_status(u32 version, WeatherStatus status, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(shared.message, sizeof shared.message, fmt, ap);
 	va_end(ap);
+	if (status == WEATHER_FAILED) {
+		fetch_finish(&shared.reports.current, time(NULL), shared.message);
+		shared.reports.current.next = time(NULL) + RETRY_SECONDS;
+	}
 	LWP_MutexUnlock(lock);
 }
 
@@ -103,23 +108,39 @@ static void update_utc_offset(void)
 	shared.has_utc_offset = true;
 }
 
+static void radar_progress(size_t image, size_t total, void *context)
+{
+	if (!lock_current(*(u32 *)context))
+		return;
+	shared.reports.radar_image = image;
+	shared.reports.radar_total = total;
+	LWP_MutexUnlock(lock);
+}
+
 // The Local Radar is optional too. Its images are kept from an earlier
 // refresh if a later one fails, and reused as they slide back in time.
-static void refresh_radar(const Location *loc, u32 version, const NwsPoint *point)
+static void refresh_radar(const Location *loc, u32 version)
 {
 	static RadarImages images; // for `images_version`'s location
 	static u32 images_version;
-	// ws4kp has no radar for Alaska and Hawaii.
-	if (strcmp(point->state, "AK") == 0 || strcmp(point->state, "HI") == 0)
-		return;
 	if (images_version != version) {
 		images_version = version;
 		images.count = 0;
 	}
 	time_t utc, rtc;
-	if (!https_last_date(&utc, &rtc) || !radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &images) ||
-		!lock_current(version))
+	RadarRequest request = { .progress = radar_progress, .context = &version };
+	bool ok = false;
+	if (https_last_date(&utc, &rtc))
+		ok = radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &images, &request);
+	else
+		snprintf(request.error, sizeof request.error, "No server time for radar.");
+	if (!lock_current(version))
 		return;
+	fetch_finish(&shared.reports.radar, time(NULL), ok ? NULL : request.error);
+	if (!ok) {
+		LWP_MutexUnlock(lock);
+		return;
+	}
 	bool changed = shared_radar.count != images.count;
 	for (size_t i = 0; !changed && i < images.count; i++)
 		changed = shared_radar.images[i].time != images.images[i].time;
@@ -133,6 +154,10 @@ static void refresh_radar(const Location *loc, u32 version, const NwsPoint *poin
 static bool refresh_current(u32 version, HomeGrid *home)
 {
 	char err[128];
+	if (!lock_current(version))
+		return false;
+	fetch_begin(&shared.reports.current, time(NULL), 0);
+	LWP_MutexUnlock(lock);
 	if (!home->has_point)
 		set_status(version, WEATHER_LOADING, "Finding forecast office...");
 	if (!home_resolve(home, err, sizeof err)) {
@@ -153,6 +178,7 @@ static bool refresh_current(u32 version, HomeGrid *home)
 	shared.point = home->point;
 	shared.observation = obs;
 	shared.updated = time(NULL);
+	fetch_finish(&shared.reports.current, shared.updated, NULL);
 	update_utc_offset();
 	shared.generation++;
 	LWP_MutexUnlock(lock);
@@ -160,22 +186,42 @@ static bool refresh_current(u32 version, HomeGrid *home)
 	return true;
 }
 
-static bool fetch_due(u32 version, ScheduledProduct *product, bool refresh)
+static bool fetch_due(u32 version, ScheduledProduct *product, FetchReport *report, bool refresh)
 {
 	if (!lock_current(version))
 		return false;
 	bool due = product_fetch_due(product, refresh, ticks_to_secs(gettime()));
+	if (due) {
+		time_t now = time(NULL);
+		time_t next = shared.reports.current.next;
+		fetch_begin(report, now, product->interval);
+		if (!product->interval && next > now)
+			report->next = next;
+		if (product == &products.radar)
+			shared.reports.radar_image = shared.reports.radar_total = 0;
+	}
 	LWP_MutexUnlock(lock);
 	return due;
+}
+
+static bool lock_result(u32 version, FetchReport *report, bool success, const char *error)
+{
+	if (!lock_current(version))
+		return false;
+	fetch_finish(report, time(NULL), success ? NULL : error);
+	if (!success)
+		LWP_MutexUnlock(lock);
+	return success;
 }
 
 static void refresh_products(const Location *loc, u32 version, Units units, HomeGrid *home, bool refresh)
 {
 	char err[128];
+	WeatherReports *r = &shared.reports;
 	// The forecast is optional: displays that need it are skipped without it.
 	static Forecast forecast;
-	if (fetch_due(version, &products.forecast, refresh) &&
-		home_forecast(home, units, &forecast, err, sizeof err) && lock_current(version)) {
+	if (fetch_due(version, &products.forecast, &r->forecast, refresh) &&
+		lock_result(version, &r->forecast, home_forecast(home, units, &forecast, err, sizeof err), err)) {
 		shared.point = home->point;
 		shared.has_forecast = true;
 		shared.forecast = forecast;
@@ -186,8 +232,8 @@ static void refresh_products(const Location *loc, u32 version, Units units, Home
 
 	// So is the hourly forecast.
 	static HourlyForecast hourly;
-	if (fetch_due(version, &products.hourly, refresh) &&
-		home_hourly(home, &hourly, err, sizeof err) && lock_current(version)) {
+	if (fetch_due(version, &products.hourly, &r->hourly, refresh) &&
+		lock_result(version, &r->hourly, home_hourly(home, &hourly, err, sizeof err), err)) {
 		shared.point = home->point;
 		shared.has_hourly = true;
 		shared.hourly = hourly;
@@ -197,16 +243,17 @@ static void refresh_products(const Location *loc, u32 version, Units units, Home
 
 	// Latest Observations are optional too.
 	static LatestObservations latest;
-	if (fetch_due(version, &products.latest, refresh) &&
-		nws_get_latest_observations(loc->lat, loc->lon, &latest) && lock_current(version)) {
+	if (fetch_due(version, &products.latest, &r->latest, refresh) &&
+		lock_result(version, &r->latest, nws_get_latest_observations(loc->lat, loc->lon, &latest),
+			"No nearby stations returned usable data.")) {
 		shared.has_latest_observations = true;
 		shared.latest_observations = latest;
 		shared.generation++;
 		LWP_MutexUnlock(lock);
 	}
 
-	if (fetch_due(version, &products.radar, refresh))
-		refresh_radar(loc, version, &home->point);
+	if (radar_supported(home->point.state) && fetch_due(version, &products.radar, &r->radar, refresh))
+		refresh_radar(loc, version);
 }
 
 static void refresh_spc(const Location *loc, u32 version, bool location_changed)
@@ -220,26 +267,36 @@ static void refresh_spc(const Location *loc, u32 version, bool location_changed)
 		u64 start = gettime();
 		if (start < next[i])
 			continue;
+		FetchReport *report = &shared.reports.spc[i];
+		fetch_begin(report, time(NULL), 0);
 		LWP_MutexUnlock(lock);
-		SpcDay fetched = nws_get_spc_day(loc->lat, loc->lon, i);
+		char err[128] = { 0 };
+		SpcDay fetched = nws_get_spc_day(loc->lat, loc->lon, i, err, sizeof err);
 		time_t utc, rtc;
 		bool timed = https_last_date(&utc, &rtc);
 		if (!lock_current(version))
 			return;
-		if (products.spc != PRODUCT_ACTIVE)
+		if (products.spc != PRODUCT_ACTIVE) {
+			report->loading = false;
 			break;
+		}
 		if (timed)
 			spc_clock_offset = rtc - utc;
 		time_t now = timed ? time(NULL) - spc_clock_offset : 0;
 		SpcDay *day = &shared.spc_outlook.days[i];
 		SpcDay before = *day;
 		bool success = spc_update(day, fetched, now);
+		if (!success && !err[0])
+			snprintf(err, sizeof err, "Invalid or expired outlook.");
 		if (before.expires != day->expires || before.risk != day->risk)
 			shared.generation++;
 		u64 finish = gettime();
 		u64 base = success ? start : finish;
 		time_t checked_at = now - (time_t)ticks_to_secs(finish - base);
-		next[i] = base + secs_to_ticks(spc_poll_delay(i, checked_at, success));
+		unsigned delay = spc_poll_delay(i, checked_at, success);
+		next[i] = base + secs_to_ticks(delay);
+		fetch_finish(report, time(NULL), success ? NULL : err);
+		report->next = time(NULL) + delay - (time_t)ticks_to_secs(finish - base);
 	}
 	LWP_MutexUnlock(lock);
 }
@@ -253,6 +310,10 @@ static void refresh_alerts(const Location *loc, u32 version)
 	static time_t server_utc, local_at_server;
 	char err[128];
 	time_t now = 0;
+	if (!lock_current(version))
+		return;
+	fetch_begin(&shared.reports.alerts, time(NULL), 0);
+	LWP_MutexUnlock(lock);
 	bool ok = nws_get_alerts(loc->lat, loc->lon, &alerts, &now, err, sizeof err);
 	if (now) {
 		server_utc = now;
@@ -260,6 +321,8 @@ static void refresh_alerts(const Location *loc, u32 version)
 	}
 	if (!lock_current(version))
 		return;
+	fetch_finish(&shared.reports.alerts, time(NULL), ok ? NULL : err);
+	shared.reports.alerts.next = time(NULL) + ALERTS_SECONDS;
 	Alerts before = shared.alerts;
 	if (ok)
 		shared.alerts = alerts;
@@ -273,12 +336,14 @@ static void refresh_alerts(const Location *loc, u32 version)
 	LWP_MutexUnlock(lock);
 }
 
-static bool next_in_round(u32 version, ProductState *state, ProductRound *round, size_t count, unsigned seconds,
-	size_t *index)
+static bool next_in_round(u32 version, ProductState *state, ProductRound *round, FetchReport *report,
+	size_t count, unsigned seconds, size_t *index)
 {
 	if (https_host_cooling_down("api.weather.gov") || !lock_current(version))
 		return false;
 	bool due = product_round_next(state, round, count, gettime(), secs_to_ticks(seconds), index);
+	if (due && !*index)
+		fetch_begin(report, time(NULL), seconds);
 	LWP_MutexUnlock(lock);
 	return due;
 }
@@ -286,9 +351,13 @@ static bool next_in_round(u32 version, ProductState *state, ProductRound *round,
 static void refresh_travel_city(size_t i)
 {
 	TravelDay day;
-	if (!nws_get_travel_day(&travel_cities[i], &day))
-		return;
+	bool ok = nws_get_travel_day(&travel_cities[i], &day);
 	LWP_MutexLock(lock);
+	fetch_round_result(&shared.reports.travel, time(NULL), ok, i + 1 == TRAVEL_CITY_COUNT);
+	if (!ok) {
+		LWP_MutexUnlock(lock);
+		return;
+	}
 	https_last_date(&forecast_utc, &forecast_rtc);
 	// Every display re-prepares on a new generation, so skip unchanged cities.
 	TravelForecast *t = &shared.travel;
@@ -325,8 +394,14 @@ static size_t select_regional(const Location *loc, const NwsPoint *point, u32 ve
 static void refresh_regional_observation(u32 version, size_t i)
 {
 	RegionalPeriod observation;
-	if (!nws_get_regional_observation(&regional_sources[i], &observation) || !lock_current(version))
+	bool ok = nws_get_regional_observation(&regional_sources[i], &observation);
+	if (!lock_current(version))
 		return;
+	fetch_round_result(&shared.reports.regional_observations, time(NULL), ok, i + 1 == shared.regional.count);
+	if (!ok) {
+		LWP_MutexUnlock(lock);
+		return;
+	}
 	// Every display re-prepares on a new generation, so skip unchanged sites.
 	RegionalData *data = &shared.regional.data[i];
 	if (!data->has_observation || memcmp(&data->observation, &observation, sizeof observation) != 0) {
@@ -340,8 +415,14 @@ static void refresh_regional_observation(u32 version, size_t i)
 static void refresh_regional_forecast(u32 version, size_t i)
 {
 	RegionalPeriods forecast;
-	if (!nws_get_regional_forecast(&regional_sources[i], &forecast) || !lock_current(version))
+	bool ok = nws_get_regional_forecast(&regional_sources[i], &forecast);
+	if (!lock_current(version))
 		return;
+	fetch_round_result(&shared.reports.regional_forecasts, time(NULL), ok, i + 1 == shared.regional.count);
+	if (!ok) {
+		LWP_MutexUnlock(lock);
+		return;
+	}
 	https_last_date(&forecast_utc, &forecast_rtc);
 	RegionalPeriods *stored = &shared.regional.data[i].forecast;
 	if (memcmp(stored, &forecast, sizeof forecast) != 0) {
@@ -420,11 +501,21 @@ static void *worker(void *arg)
 		refresh_spc(&loc, version, location_changed);
 		if (ready)
 			refresh_products(&loc, version, units, &home, refresh);
-		if (refresh)
-			next_refresh = gettime() + secs_to_ticks(ready ? REFRESH_SECONDS : RETRY_SECONDS);
+		if (refresh) {
+			unsigned delay = ready ? REFRESH_SECONDS : RETRY_SECONDS;
+			next_refresh = gettime() + secs_to_ticks(delay);
+			if (!lock_current(version))
+				continue;
+			time_t next = time(NULL) + delay;
+			shared.reports.current.next = next;
+			shared.reports.latest.next = next;
+			shared.reports.radar.next = next;
+			LWP_MutexUnlock(lock);
+		}
 
 		size_t index;
-		if (next_in_round(version, &products.travel, &travel, TRAVEL_CITY_COUNT, CITY_FORECAST_SECONDS, &index))
+		if (next_in_round(version, &products.travel, &travel, &shared.reports.travel,
+			    TRAVEL_CITY_COUNT, CITY_FORECAST_SECONDS, &index))
 			refresh_travel_city(index);
 
 		// Regional sites likewise, once the point gives the location's state.
@@ -436,11 +527,11 @@ static void *worker(void *arg)
 			regional = (ProductRound){ 0 };
 			regional_obs = (ProductRound){ 0 };
 		}
-		if (next_in_round(version, &products.regional_observations, &regional_obs, regional_count,
-			    REFRESH_SECONDS, &index))
+		if (next_in_round(version, &products.regional_observations, &regional_obs,
+			    &shared.reports.regional_observations, regional_count, REFRESH_SECONDS, &index))
 			refresh_regional_observation(version, index);
-		if (next_in_round(version, &products.regional_forecasts, &regional, regional_count,
-			    CITY_FORECAST_SECONDS, &index))
+		if (next_in_round(version, &products.regional_forecasts, &regional,
+			    &shared.reports.regional_forecasts, regional_count, CITY_FORECAST_SECONDS, &index))
 			refresh_regional_forecast(version, index);
 	}
 	return NULL;
@@ -452,6 +543,7 @@ void weather_start(const Config *config)
 	LWP_MutexInit(&lock, false);
 	shared.units = config->units;
 	products_configure(&products, config);
+	shared.hidden_displays = config->hidden_displays;
 	shared.status = WEATHER_LOADING;
 	snprintf(shared.message, sizeof shared.message, "Starting...");
 	has_location = config->has_location;
@@ -470,20 +562,24 @@ void weather_set_location(const Location *location)
 	// The units, clock reading and travel cities don't depend on the location.
 	WeatherSnapshot *s = &shared;
 	Units units = s->units;
+	u32 hidden_displays = s->hidden_displays;
 	bool has_utc_offset = s->has_utc_offset;
 	long utc_offset = s->utc_offset;
 	u32 generation = s->generation;
 	u64 ca_date = s->ca_date;
 	TravelForecast travel = s->travel;
+	FetchReport travel_report = s->reports.travel;
 	memset(s, 0, sizeof *s);
 	s->status = WEATHER_LOADING;
 	snprintf(s->message, sizeof s->message, "Loading...");
 	s->location = *location;
 	s->units = units;
+	s->hidden_displays = hidden_displays;
 	s->has_utc_offset = has_utc_offset;
 	s->utc_offset = utc_offset;
 	s->ca_date = ca_date;
 	s->travel = travel;
+	s->reports.travel = travel_report;
 	s->generation = generation + 1;
 	shared_radar.count = 0;
 	radar_generation++;
@@ -494,6 +590,7 @@ void weather_configure(const Config *config)
 {
 	LWP_MutexLock(lock);
 	products_configure(&products, config);
+	shared.hidden_displays = config->hidden_displays;
 	if (!config->has_location && has_location) {
 		has_location = false;
 		location_version++;

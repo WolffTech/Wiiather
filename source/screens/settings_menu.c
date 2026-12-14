@@ -64,8 +64,8 @@ static const TextStyle playing_style = { FONT_STAR4000_LARGE_20, RGBA_YELLOW, tr
 static const TextStyle prompt_style = { FONT_STAR4000_32, RGBA_WHITE, true, false, 0 };
 static const TextStyle note_style = { FONT_STAR4000_LARGE_20, RGBA_WHITE, true, true, 24 };
 
-typedef enum { MAIN_LOCATION, MAIN_DISPLAYS, MAIN_MUSIC, MAIN_GENERAL, MAIN_ABOUT, MAIN_ROWS } MainRow;
-static const char *const main_labels[MAIN_ROWS] = { "Location", "Displays", "Music", "General", "About" };
+typedef enum { MAIN_LOCATION, MAIN_DISPLAYS, MAIN_MUSIC, MAIN_GENERAL, MAIN_DIAGNOSTICS, MAIN_ABOUT, MAIN_ROWS } MainRow;
+static const char *const main_labels[MAIN_ROWS] = { "Location", "Displays", "Music", "General", "Diagnostics", "About" };
 
 typedef enum { MUSIC_ON, MUSIC_ORDER, MUSIC_VOLUME, MUSIC_TRACKS, MUSIC_ROWS } MusicRow;
 
@@ -131,6 +131,9 @@ static void update_main(SettingsMenu *m, u32 pressed, const Config *config, Sett
 	case MAIN_GENERAL:
 		m->page = PAGE_GENERAL;
 		break;
+	case MAIN_DIAGNOSTICS:
+		m->page = PAGE_DIAGNOSTICS;
+		break;
 	case MAIN_ABOUT:
 		m->reset_selected = false;
 		m->page = PAGE_ABOUT;
@@ -141,13 +144,18 @@ static void update_main(SettingsMenu *m, u32 pressed, const Config *config, Sett
 }
 
 // Up and down move within a column, left and right between them.
-static void update_displays(SettingsMenu *m, u32 pressed, Config *config, SettingsResult *result)
+static DisplayId move_display_cursor(DisplayId id, u32 pressed)
 {
-	size_t column = m->display_row / CHECK_ROWS, row = m->display_row % CHECK_ROWS;
+	size_t column = id / CHECK_ROWS, row = id % CHECK_ROWS;
 	move_cursor(&row, CHECK_ROWS, pressed);
 	if (pressed & (WPAD_BUTTON_LEFT | WPAD_BUTTON_RIGHT))
 		column = !column;
-	m->display_row = (DisplayId)(column * CHECK_ROWS + row);
+	return (DisplayId)(column * CHECK_ROWS + row);
+}
+
+static void update_displays(SettingsMenu *m, u32 pressed, Config *config, SettingsResult *result)
+{
+	m->display_row = move_display_cursor(m->display_row, pressed);
 
 	if (pressed & WPAD_BUTTON_A) {
 		DisplayId id = m->display_row;
@@ -303,6 +311,21 @@ SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config
 	case PAGE_GENERAL:
 		update_general(m, pressed, config, &result);
 		break;
+	case PAGE_DIAGNOSTICS:
+		m->diagnostic_row = move_display_cursor(m->diagnostic_row, pressed);
+		if (pressed & WPAD_BUTTON_B)
+			m->page = PAGE_MAIN;
+		else if (pressed & WPAD_BUTTON_A)
+			m->page = PAGE_DIAGNOSTIC_DETAIL;
+		break;
+	case PAGE_DIAGNOSTIC_DETAIL:
+		if (pressed & WPAD_BUTTON_B)
+			m->page = PAGE_DIAGNOSTICS;
+		else if (pressed & WPAD_BUTTON_LEFT)
+			m->diagnostic_row = (m->diagnostic_row + DISPLAY_COUNT - 1) % DISPLAY_COUNT;
+		else if (pressed & WPAD_BUTTON_RIGHT)
+			m->diagnostic_row = (m->diagnostic_row + 1) % DISPLAY_COUNT;
+		break;
 	case PAGE_ABOUT:
 		if (pressed & (WPAD_BUTTON_UP | WPAD_BUTTON_DOWN))
 			m->reset_selected = !m->reset_selected;
@@ -446,6 +469,7 @@ static void main_draw(const SettingsMenu *m, const Config *config)
 				snprintf(value, sizeof value, "%s, %zu tracks", config->music ? "On" : "Off", enabled_tracks(config));
 			break;
 		case MAIN_GENERAL:
+		case MAIN_DIAGNOSTICS:
 			snprintf(value, sizeof value, ">");
 			break;
 		case MAIN_ABOUT:
@@ -454,7 +478,7 @@ static void main_draw(const SettingsMenu *m, const Config *config)
 		case MAIN_ROWS:
 			break;
 		}
-		row_draw(i, i == m->main_row ? ROW_SELECTED : ROW_PLAIN, main_labels[i], value);
+		row_draw_at(FIRST_ROW_CENTER + i * 49, i == m->main_row ? ROW_SELECTED : ROW_PLAIN, main_labels[i], value);
 	}
 }
 
@@ -469,7 +493,7 @@ static void checkbox_draw(f32 x, f32 y, bool checked, bool selected)
 		GRRLIB_Rectangle(x + 5, y + 5, CHECK_BOX - 10, CHECK_BOX - 10, RGBA_YELLOW, true);
 }
 
-static void displays_draw(const SettingsMenu *m, const Config *config)
+static void display_checklist_draw(const SettingsMenu *m, const Config *config)
 {
 	frame_draw("Displays", NULL, "A: Toggle  B: Back");
 	for (int id = 0; id < DISPLAY_COUNT; id++) {
@@ -483,6 +507,114 @@ static void displays_draw(const SettingsMenu *m, const Config *config)
 			: &check_style;
 		gfx_text(style, x + 30, top, ALIGN_LEFT, display_names[id]);
 	}
+}
+
+static void diagnostic_marker(DiagnosticState state, f32 x, f32 center)
+{
+	if (state == DIAG_READY) {
+		GRRLIB_Rectangle(x + 2, center - 3, 10, 10, RGBA_BLACK, true);
+		GRRLIB_Rectangle(x, center - 5, 10, 10, 0x85EFBBFF, true);
+		return;
+	}
+	TextStyle style = check_style;
+	const char *mark;
+	switch (state) {
+	case DIAG_OFF:
+		style.color = RGBA_DIM;
+		mark = "-";
+		break;
+	case DIAG_SKIPPED:
+		style.color = 0x8BE5FFFF;
+		mark = "o";
+		break;
+	case DIAG_LOADING:
+	case DIAG_WAITING:
+		style.color = 0x8BE5FFFF;
+		mark = "~";
+		break;
+	default:
+		style.color = 0xFFAC83FF;
+		mark = "!";
+		break;
+	}
+	gfx_text(&style, x + 5, center - 14, ALIGN_CENTER, mark);
+}
+
+static void diagnostic_heading(const DisplayDiagnostic *d, DisplayId id, f32 top)
+{
+	char position[20];
+	snprintf(position, sizeof position, "%d of %d", id + 1, DISPLAY_COUNT);
+	gfx_text(&check_selected_style, CHECK_LEFT, top, ALIGN_LEFT, d->label);
+	gfx_text(&count_style, VALUE_RIGHT, top + 3, ALIGN_RIGHT, position);
+}
+
+static void diagnostics_draw(DisplayId selected, const Config *config, const WeatherSnapshot *snap,
+	const DisplayData *data)
+{
+	frame_draw("Diagnostics", NULL, "A: Details  B: Back");
+	for (DisplayId id = 0; id < DISPLAY_COUNT; id++) {
+		DisplayDiagnostic d = displays_diagnostic(data, snap, config, id);
+		f32 x = 68 + id / CHECK_ROWS * 254;
+		f32 center = 119 + id % CHECK_ROWS * 34;
+		const TextStyle *style = d.state == DIAG_OFF ? &check_dim_style : &check_style;
+		if (id == selected) {
+			GRRLIB_Rectangle(x, center - 16, 248, 32, RGBA_BAR, true);
+			pointer_draw(x + 6, center, false);
+			style = &check_selected_style;
+			diagnostic_heading(&d, id, 319);
+			gfx_text(&check_style, CHECK_LEFT, 351, ALIGN_LEFT, d.summary);
+		} else {
+			diagnostic_marker(d.state, x + 7, center);
+		}
+		gfx_text(style, x + 27, center - 14, ALIGN_LEFT, display_names[id]);
+	}
+	GRRLIB_Rectangle(76, 313, 484, 2, RGBA_BAR_TOP, true);
+}
+
+static void diagnostic_time(f32 top, const char *label, time_t when, bool clock_24h)
+{
+	char value[24] = "-";
+	if (when) {
+		struct tm tm;
+		localtime_r(&when, &tm);
+		clock_format(&tm, clock_24h, false, value, sizeof value);
+	}
+	gfx_text(&check_dim_style, CHECK_LEFT, top, ALIGN_LEFT, label);
+	gfx_text(&check_style, VALUE_RIGHT, top, ALIGN_RIGHT, value);
+}
+
+static void diagnostic_detail_draw(DisplayId id, const Config *config, const WeatherSnapshot *snap,
+	const DisplayData *data)
+{
+	DisplayDiagnostic d = displays_diagnostic(data, snap, config, id);
+	frame_draw("Diagnostics", NULL, "Left/Right: Change  B: Back");
+	pointer_draw(66, 124, true);
+	pointer_draw(558, 124, false);
+	gfx_text(&label_selected_style, 318, 105, ALIGN_CENTER, display_names[id]);
+	GRRLIB_Rectangle(69, 149, 500, 35, RGBA_BAR, true);
+	diagnostic_heading(&d, id, 153);
+	gfx_text(&check_style, 344, 153, ALIGN_CENTER, d.in_rotation ? "In rotation" : "Skipped");
+	char lines[3][GFX_LINE_MAX];
+	TextStyle text = check_style;
+	size_t count = gfx_wrap(text.font, d.detail, VALUE_RIGHT - CHECK_LEFT, lines, 3);
+	if (count > 2 || (count && gfx_text_width(text.font, lines[0]) > VALUE_RIGHT - CHECK_LEFT) ||
+		(count == 2 && gfx_text_width(text.font, lines[1]) > VALUE_RIGHT - CHECK_LEFT)) {
+		text.font = FONT_STAR4000_20;
+		count = gfx_wrap(text.font, d.detail, VALUE_RIGHT - CHECK_LEFT, lines, 3);
+	}
+	gfx_clip(CHECK_LEFT - 3, 185, VALUE_RIGHT - CHECK_LEFT + 8, 69);
+	for (size_t i = 0; i < count; i++)
+		gfx_text(&text, CHECK_LEFT, count > 2 ? 185 + i * 22 : 192 + i * 29, ALIGN_LEFT, lines[i]);
+	gfx_clip_reset();
+	GRRLIB_Rectangle(79, 255, 477, 1, RGBA_BAR_TOP, true);
+	if (id != DISPLAY_ALMANAC && d.state != DIAG_OFF) {
+		diagnostic_time(263, "Last attempt", d.attempted, config->clock_24h);
+		diagnostic_time(293, "Last success", d.succeeded, config->clock_24h);
+		diagnostic_time(323, "Next check", d.next, config->clock_24h);
+	}
+	TextStyle source = count_style;
+	source.color = 0x8BE5FFFF;
+	gfx_text(&source, 319, 360, ALIGN_CENTER, d.source);
 }
 
 // A bar of segments, filled up to `volume`, ending at VALUE_RIGHT.
@@ -677,7 +809,8 @@ static void reset_draw(void)
 	gfx_text(&note_style, 320, 245, ALIGN_CENTER, "back to their defaults.");
 }
 
-void settings_menu_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap)
+void settings_menu_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap,
+	const DisplayData *data)
 {
 	switch (m->page) {
 	case PAGE_MAIN:
@@ -688,7 +821,7 @@ void settings_menu_draw(const SettingsMenu *m, const Config *config, const Weath
 		location_picker_draw(&m->picker);
 		return;
 	case PAGE_DISPLAYS:
-		displays_draw(m, config);
+		display_checklist_draw(m, config);
 		break;
 	case PAGE_MUSIC:
 		music_draw(m, config);
@@ -698,6 +831,12 @@ void settings_menu_draw(const SettingsMenu *m, const Config *config, const Weath
 		break;
 	case PAGE_GENERAL:
 		general_draw(m, config);
+		break;
+	case PAGE_DIAGNOSTICS:
+		diagnostics_draw(m->diagnostic_row, config, snap, data);
+		break;
+	case PAGE_DIAGNOSTIC_DETAIL:
+		diagnostic_detail_draw(m->diagnostic_row, config, snap, data);
 		break;
 	case PAGE_ABOUT:
 		about_draw(m, config, snap);

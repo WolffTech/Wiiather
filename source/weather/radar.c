@@ -7,6 +7,11 @@
 
 #include "util/utc.h"
 
+bool radar_supported(const char *state)
+{
+	return strcmp(state, "AK") && strcmp(state, "HI");
+}
+
 // Keeps the newest RADAR_IMAGES distinct times, oldest first.
 static void add_time(RadarTimes *times, time_t t)
 {

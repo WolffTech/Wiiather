@@ -13,20 +13,20 @@
 // The composite is 6000 pixels wide.
 #define MAX_SOURCE_WIDTH 8192
 
-static bool get(const char *url, const char *accept, HttpResponse *res)
+static bool get(const char *url, const char *accept, HttpResponse *res, RadarRequest *request)
 {
-	char err[128];
-	if (!https_get(url, accept, res, err, sizeof err))
+	if (!https_get(url, accept, res, request->error, sizeof request->error))
 		return false;
 	if (res->status == 200)
 		return true;
+	snprintf(request->error, sizeof request->error, "HTTP %d from radar archive", res->status);
 	http_response_free(res);
 	return false;
 }
 
 // Adds the day's images to `times`. Returns how many the day has, 0 if its
 // listing failed to load.
-static size_t add_day(RadarTimes *times, time_t day)
+static size_t add_day(RadarTimes *times, time_t day, RadarRequest *request)
 {
 	struct tm tm;
 	gmtime_r(&day, &tm);
@@ -34,7 +34,7 @@ static size_t add_day(RadarTimes *times, time_t day)
 	snprintf(url, sizeof url, ARCHIVE "/%04d/%02d/%02d/GIS/uscomp/?F=0&P=n0r*.png", tm.tm_year + 1900,
 		tm.tm_mon + 1, tm.tm_mday);
 	HttpResponse res;
-	if (!get(url, "text/html", &res))
+	if (!get(url, "text/html", &res, request))
 		return 0;
 	size_t found = radar_add_listing(times, res.body);
 	http_response_free(&res);
@@ -111,7 +111,7 @@ static bool decode(const HttpResponse *res, double lat, double lon, RadarImage *
 	return ok;
 }
 
-static bool get_image(double lat, double lon, time_t time, RadarImage *out)
+static bool get_image(double lat, double lon, time_t time, RadarImage *out, RadarRequest *request)
 {
 	struct tm tm;
 	gmtime_r(&time, &tm);
@@ -119,22 +119,27 @@ static bool get_image(double lat, double lon, time_t time, RadarImage *out)
 	snprintf(url, sizeof url, ARCHIVE "/%04d/%02d/%02d/GIS/uscomp/n0r_%04d%02d%02d%02d%02d.png", tm.tm_year + 1900,
 		tm.tm_mon + 1, tm.tm_mday, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
 	HttpResponse res;
-	if (!get(url, "image/png", &res))
+	if (!get(url, "image/png", &res, request))
 		return false;
 	bool ok = decode(&res, lat, lon, out);
 	http_response_free(&res);
+	if (!ok)
+		snprintf(request->error, sizeof request->error, "Could not decode radar PNG.");
 	out->time = time;
 	return ok;
 }
 
-bool radar_fetch(double lat, double lon, time_t now, RadarImages *images)
+bool radar_fetch(double lat, double lon, time_t now, RadarImages *images, RadarRequest *request)
 {
 	RadarTimes times = { 0 };
 	time_t today = now - now % 86400;
-	if (add_day(&times, today) < RADAR_IMAGES || now - today < PREVIOUS_DAY_SECONDS)
-		add_day(&times, today - 86400);
-	if (times.count == 0)
+	if (add_day(&times, today, request) < RADAR_IMAGES || now - today < PREVIOUS_DAY_SECONDS)
+		add_day(&times, today - 86400, request);
+	if (times.count == 0) {
+		if (!request->error[0])
+			snprintf(request->error, sizeof request->error, "No images in radar listings.");
 		return false;
+	}
 
 	static RadarImages next;
 	next.count = times.count;
@@ -145,8 +150,11 @@ bool radar_fetch(double lat, double lon, time_t now, RadarImages *images)
 		// ws4kp gives up on the display if any image fails.
 		if (old < images->count)
 			next.images[i] = images->images[old];
-		else if (!get_image(lat, lon, times.times[i], &next.images[i]))
-			return false;
+		else {
+			request->progress(i + 1, times.count, request->context);
+			if (!get_image(lat, lon, times.times[i], &next.images[i], request))
+				return false;
+		}
 	}
 	*images = next;
 	return true;

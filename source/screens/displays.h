@@ -4,6 +4,7 @@
 #include <gctypes.h>
 
 #include "config.h"
+#include "diagnostics.h"
 #include "screens.h"
 #include "util/rotation.h"
 
@@ -24,6 +25,9 @@ typedef struct {
 	RadarView radar;
 	HazardsView hazards;
 } DisplayData;
+
+DisplayDiagnostic displays_diagnostic(const DisplayData *data, const WeatherSnapshot *snap, const Config *config,
+	DisplayId id);
 
 void displays_prepare(const WeatherSnapshot *snap, DisplayData *out);
 
