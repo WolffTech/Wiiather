@@ -159,7 +159,7 @@ void gfx_text(const TextStyle *style, f32 x, f32 top, TextAlign align, const cha
 			{ 1.5f, 1.5f }, { 0, 1.5f }, { -1.5f, 1.5f }, { -1.5f, 0 },
 		};
 		for (size_t i = 0; i < sizeof outline / sizeof outline[0]; i++)
-			draw_weighted(style, x + outline[i][0], baseline + outline[i][1], RGBA_BLACK, text);
+			draw_weighted(style, x + outline[i][0], baseline + outline[i][1], style->color & 0xFF, text);
 	}
 	draw_weighted(style, x, baseline, style->color, text);
 }
@@ -183,6 +183,11 @@ void gfx_clip_reset(void)
 
 void gfx_icon_scaled(IconId id, f32 x, f32 y, f32 w, f32 h, u32 time_ms)
 {
+	gfx_icon_faded(id, x, y, w, h, time_ms, 255);
+}
+
+void gfx_icon_faded(IconId id, f32 x, f32 y, f32 w, f32 h, u32 time_ms, u8 alpha)
+{
 	const IconAsset *icon = &icon_assets[id];
 	u32 frame = icon->delay_ms ? (time_ms / icon->delay_ms) % icon->frames : 0;
 	bool scaled = w != icon->w || h != icon->h;
@@ -190,7 +195,7 @@ void gfx_icon_scaled(IconId id, f32 x, f32 y, f32 w, f32 h, u32 time_ms)
 	f32 left = x + (w - icon->w) / 2, top = y + (h - icon->h) / 2;
 	GRRLIB_SetAntiAliasing(scaled);
 	GRRLIB_DrawPart(left, top, (frame % icon->cols) * icon->cell_w, (frame / icon->cols) * icon->cell_h, icon->w,
-		icon->h, icon_tex[id], 0, w / icon->w, h / icon->h, RGBA_WHITE);
+		icon->h, icon_tex[id], 0, w / icon->w, h / icon->h, 0xFFFFFF00 | alpha);
 	GRRLIB_SetAntiAliasing(false);
 }
 

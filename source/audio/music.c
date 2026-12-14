@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include "startup_chime_pcm.h"
+
 #define MAX_TRACKS 64
 
 static char folder[256];
@@ -112,7 +114,7 @@ static void play_next(void)
 	stalled = true;
 }
 
-void music_start(const char *dir, const Config *config)
+static void scan_tracks(const char *dir)
 {
 	snprintf(folder, sizeof folder, "%s", dir);
 	DIR *d = opendir(folder);
@@ -127,16 +129,25 @@ void music_start(const char *dir, const Config *config)
 			track_count++;
 	}
 	closedir(d);
-	if (track_count == 0)
-		return;
 	qsort(tracks, track_count, sizeof tracks[0], compare_names);
+}
 
-	srand((unsigned)time(NULL));
+void music_init(const char *dir, const Config *config)
+{
+	scan_tracks(dir);
 	ASND_Init();
-	MP3Player_Init();
-	current_order = config->music_order;
-	new_pass();
-	music_configure(config);
+	if (track_count) {
+		MP3Player_Init();
+		srand((unsigned)time(NULL));
+		current_order = config->music_order;
+		new_pass();
+	}
+	if (config->music && config->music_volume) {
+		int volume = 255 * config->music_volume / 100;
+		ASND_SetVoice(1, VOICE_MONO_16BIT_BE, 24000, 0, (void *)startup_chime_pcm, startup_chime_pcm_size,
+			volume, volume, NULL);
+		ASND_Pause(0);
+	}
 }
 
 void music_configure(const Config *config)
@@ -164,6 +175,13 @@ void music_update(void)
 {
 	if (enabled && !stalled && !MP3Player_IsPlaying())
 		play_next();
+}
+
+void music_shutdown(void)
+{
+	if (playing_file)
+		stop();
+	ASND_End();
 }
 
 size_t music_track_count(void)
