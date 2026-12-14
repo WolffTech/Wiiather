@@ -774,7 +774,8 @@ static SpcDay spc_features(json_t *features, double lon, double lat)
 			json_t *dn = json_object_get(props, "DN");
 			const char *type = string_field(geometry, "type");
 			json_t *items = json_object_get(geometry, "geometries");
-			if (json_array_size(features) == 1 && label && !*label && json_is_integer(dn) &&
+			bool no_storms = label && (!*label || !strcmp(label, "No Thunderstorms Forecast"));
+			if (json_array_size(features) == 1 && no_storms && json_is_integer(dn) &&
 				json_integer_value(dn) == 0 && type && !strcmp(type, "GeometryCollection") &&
 				json_is_array(items) && !json_array_size(items))
 				return result;
