@@ -108,6 +108,7 @@ WS4KP ?= ../ws4kp
 validate-grids:
 	python3 tools/validate_grids.py "$(WS4KP)"
 
+$(BUILD)/host/test_diagnostics: source/screens/diagnostics.c
 $(BUILD)/host/test_home: source/weather/home.c
 $(BUILD)/host/test_startup: source/util/startup_timing.c
 

@@ -244,6 +244,36 @@ static size_t screen_count(const DisplayData *data, DisplayId id, const Config *
 	return config_display_shown(config, id) ? displays[id].screen_count(data) : 0;
 }
 
+DisplayDiagnostic displays_diagnostic(const DisplayData *data, const WeatherSnapshot *snap, const Config *config,
+	DisplayId id)
+{
+	size_t items = 0;
+	switch (id) {
+	case DISPLAY_LATEST_OBSERVATIONS:
+		items = data->latest_observations.count;
+		break;
+	case DISPLAY_HOURLY:
+		items = data->hourly.count;
+		break;
+	case DISPLAY_HOURLY_GRAPH:
+		items = data->hourly_graph.ready ? data->hourly_graph.graph.count : 0;
+		break;
+	case DISPLAY_TRAVEL:
+		items = data->travel.count;
+		break;
+	case DISPLAY_SPC_OUTLOOK:
+		for (size_t i = 0; i < SPC_DAYS; i++)
+			items += data->spc_outlook.rows[i].available;
+		break;
+	case DISPLAY_RADAR:
+		items = data->radar.count;
+		break;
+	default:
+		break;
+	}
+	return display_diagnostic(config, snap, id, screen_count(data, id, config), items);
+}
+
 void displays_prepare(const WeatherSnapshot *snap, DisplayData *out)
 {
 	out->has_current = snap->status == WEATHER_READY;

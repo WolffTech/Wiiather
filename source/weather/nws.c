@@ -789,11 +789,11 @@ static SpcDay spc_features(json_t *features, double lon, double lat)
 	return result;
 }
 
-SpcDay nws_get_spc_day(double lat, double lon, size_t day)
+SpcDay nws_get_spc_day(double lat, double lon, size_t day, char *err, size_t err_len)
 {
-	char url[96], err[128];
+	char url[96];
 	snprintf(url, sizeof url, "https://www.spc.noaa.gov/products/outlook/day%zuotlk_cat.nolyr.geojson", day + 1);
-	json_t *root = get_json(url, GEOJSON, NULL, err, sizeof err);
+	json_t *root = get_json(url, GEOJSON, NULL, err, err_len);
 	SpcDay result = spc_features(json_object_get(root, "features"), lon, lat);
 	json_decref(root);
 	return result;

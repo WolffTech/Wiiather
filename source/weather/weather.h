@@ -1,10 +1,16 @@
 #pragma once
-#include <gctypes.h>
+#include <stdint.h>
 #include <time.h>
 
+#include "alerts.h"
 #include "config.h"
-#include "nws.h"
+#include "home.h"
+#include "latest_obs.h"
+#include "products.h"
 #include "radar.h"
+#include "regional.h"
+#include "spc.h"
+#include "travel_cities_gen.h"
 
 // Status of the current observation, which every display depends on.
 typedef enum {
@@ -29,6 +35,15 @@ typedef struct {
 } RegionalForecast;
 
 typedef struct {
+	FetchReport current, alerts, forecast, hourly, latest, radar;
+	FetchReport travel, regional_observations, regional_forecasts;
+	FetchReport spc[SPC_DAYS];
+	size_t radar_image, radar_total;
+} WeatherReports;
+
+typedef struct {
+	WeatherReports reports;
+	uint32_t hidden_displays;
 	WeatherStatus status;
 	char message[128];
 	NwsPoint point;
@@ -47,10 +62,10 @@ typedef struct {
 	TravelForecast travel; // doesn't depend on the location, so kept when it changes
 	RegionalForecast regional;
 	Alerts alerts; // kept from earlier fetches if later ones fail, minus expired ones
-	u32 alert_fetches; // attempts so far; ws4kp re-shows viewed alerts every tenth
+	uint32_t alert_fetches; // attempts so far; ws4kp re-shows viewed alerts every tenth
 	time_t updated; // RTC time of the last current conditions, 0 before any
-	u64 ca_date; // the CA bundle in use as YYYYMMDDhhmmss, 0 until the network is up
-	u32 generation; // increments whenever any data changes
+	uint64_t ca_date; // the CA bundle in use as YYYYMMDDhhmmss, 0 until the network is up
+	uint32_t generation; // increments whenever any data changes
 } WeatherSnapshot;
 
 // Starts the background thread that brings up the network and refreshes
@@ -71,4 +86,4 @@ void weather_snapshot(WeatherSnapshot *out);
 // Copies the Local Radar's images for the current location if they changed
 // since `*generation`, and updates it. They're too large to copy with every
 // snapshot.
-bool weather_radar(u32 *generation, RadarImages *out);
+bool weather_radar(uint32_t *generation, RadarImages *out);

@@ -161,7 +161,7 @@ int main(int argc, char **argv)
 					config_save(&config);
 				}
 			} else {
-				settings_menu_draw(&menu, &config, &snap);
+				settings_menu_draw(&menu, &config, &snap, &data);
 				gfx_present();
 				continue;
 			}
@@ -169,7 +169,7 @@ int main(int argc, char **argv)
 			menu = settings_menu_make();
 			menu_changes = 0;
 			in_menu = true;
-			settings_menu_draw(&menu, &config, &snap);
+			settings_menu_draw(&menu, &config, &snap, &data);
 			gfx_present();
 			continue;
 		}

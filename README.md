@@ -118,6 +118,15 @@ closes.
   rotation speed, from Very Fast (half the time on each screen) to Very
   Slow, a 12- or 24-hour clock and whether the bottom bar shows current
   conditions (alerts still show when it's off).
+- **Diagnostics** shows all 12 displays in the same order as **Displays**.
+  Move the D-pad to see why a display appears or gets skipped. A green
+  square means ready, a dash means off, a circle means skipped, a tilde
+  means waiting or updating, and an exclamation mark flags missing data,
+  an older reading or a failed update.
+  Press A for details, including the source, the last attempt and success,
+  and the next scheduled check when available. Left and right switch
+  between displays. B returns to the grid. Weather updates continue while
+  the menu is open.
 - **About** shows the version, the location's coordinates, the date of the
   certificate bundle in use and when the weather last updated. **Data
   Sources** lists the [data providers](#data-sources) and shows the severe

@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <time.h>
 
+bool radar_supported(const char *state);
+
 // ws4kp's dopplerRadarImageMax.
 #define RADAR_IMAGES 6
 

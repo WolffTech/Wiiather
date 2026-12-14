@@ -4,6 +4,7 @@
 #include <gctypes.h>
 
 #include "config.h"
+#include "displays.h"
 #include "location_picker.h"
 #include "weather/weather.h"
 
@@ -14,6 +15,8 @@ typedef enum {
 	PAGE_MUSIC,
 	PAGE_TRACKS,
 	PAGE_GENERAL,
+	PAGE_DIAGNOSTICS,
+	PAGE_DIAGNOSTIC_DETAIL,
 	PAGE_ABOUT,
 	PAGE_DATA_SOURCES,
 	PAGE_RESET,
@@ -22,7 +25,7 @@ typedef enum {
 typedef struct {
 	SettingsPage page;
 	size_t main_row;
-	DisplayId display_row;
+	DisplayId display_row, diagnostic_row;
 	size_t music_row;
 	size_t track_row, track_scroll; // track_scroll is the first track shown
 	size_t general_row;
@@ -49,4 +52,5 @@ SettingsMenu settings_menu_make(void);
 // Applies this frame's button presses to the menu and `config`.
 SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config);
 
-void settings_menu_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap);
+void settings_menu_draw(const SettingsMenu *m, const Config *config, const WeatherSnapshot *snap,
+	const DisplayData *data);
