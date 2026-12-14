@@ -26,6 +26,19 @@ static void on_power(void)
 	quit = power_off = true;
 }
 
+static RotationCommand rotation_command(u32 pressed)
+{
+	if (pressed & WPAD_BUTTON_LEFT)
+		return ROTATION_PREVIOUS;
+	if (pressed & WPAD_BUTTON_RIGHT)
+		return ROTATION_NEXT;
+	if (pressed & WPAD_BUTTON_UP)
+		return ROTATION_PLAY;
+	if (pressed & WPAD_BUTTON_DOWN)
+		return ROTATION_PAUSE;
+	return ROTATION_NONE;
+}
+
 int main(int argc, char **argv)
 {
 	GRRLIB_Init();
@@ -47,6 +60,8 @@ int main(int argc, char **argv)
 	static WeatherSnapshot snap;
 	static DisplayData data;
 	Rotation rotation = { 0 };
+	bool show_indicator = false;
+	u32 indicator_started_ms = 0;
 	ScrollBar scroll_bar = { 0 };
 	u32 shown_generation = 0;
 	bool picking = !config.has_location;
@@ -145,8 +160,15 @@ int main(int argc, char **argv)
 		}
 
 		if (data.has_current) {
-			rotation_update(&rotation, &data, &config, rotation_ms);
-			displays_draw(&rotation, &data, &config, rotation_ms, now_ms);
+			bool was_paused = rotation.paused;
+			rotation_update(&rotation, &data, &config, rotation_ms, rotation_command(pressed));
+			if (rotation.paused != was_paused) {
+				show_indicator = true;
+				indicator_started_ms = now_ms;
+			}
+			if (now_ms - indicator_started_ms >= 1500)
+				show_indicator = false;
+			displays_draw(&rotation, &data, &config, rotation_ms, now_ms, show_indicator);
 			scroll_bar_draw(&scroll_bar, &data, displays_scroll_visible(&rotation), config.bottom_bar, rotation_ms);
 		} else {
 			gfx_image(IMG_BACKGROUND_1, 0, 0);

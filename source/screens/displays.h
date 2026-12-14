@@ -33,11 +33,12 @@ void displays_tick(const WeatherSnapshot *snap, DisplayData *data);
 
 // Advances to the next screen when the current one's time is up, skipping
 // displays hidden in `config`.
-void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms);
+void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms, RotationCommand command);
 
 // `rotation_ms` is the clock given to rotation_update; `now_ms` drives the
 // icon animations.
-void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms);
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms,
+	bool show_indicator);
 
 // Whether the current display shows the bottom bar (ws4kp's okToDrawCurrentConditions).
 bool displays_scroll_visible(const Rotation *r);

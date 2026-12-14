@@ -199,6 +199,7 @@ void radar_view_draw(const RadarView *view, size_t image);
 
 typedef struct {
 	AlertsViewed viewed; // persists across prepares
+	bool new_alert;
 	size_t shown_count; // unviewed alerts on the display
 	char shown_ids[ALERTS_MAX][ALERT_ID_MAX];
 	size_t line_count;

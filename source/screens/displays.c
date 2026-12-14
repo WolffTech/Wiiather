@@ -1,5 +1,7 @@
 #include "displays.h"
 
+#include <grrlib.h>
+
 #define CURRENT_CONDITIONS_MS 9000 // ws4kp's default baseDelay
 #define EXTENDED_SCREEN_MS 9000
 #define LATEST_OBSERVATIONS_MS 9000
@@ -298,24 +300,44 @@ static void display_on_finish(DisplayId id, void *ctx)
 		hazards_mark_viewed(&data->hazards);
 }
 
-void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms)
+void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms, RotationCommand command)
 {
 	static const RotationCallbacks callbacks = {
 		display_screen_count,
 		display_screen_ms,
 		display_on_finish,
 	};
-	rotation_step(r, config, now_ms, &callbacks, data);
+	RotationInput input = { command, data->hazards.new_alert && data->hazards.shown_count > 0 };
+	data->hazards.new_alert = false;
+	rotation_step(r, config, now_ms, input, &callbacks, data);
 }
 
-void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms)
+static void rotation_indicator_draw(bool paused, bool hazards)
+{
+	f32 x = hazards ? 36 : 72;
+	GRRLIB_Rectangle(x, 40, 40, 40, 0x001040FF, true);
+	GRRLIB_Rectangle(x, 40, 40, 40, RGBA_WHITE, false);
+	if (paused) {
+		GRRLIB_Rectangle(x + 11, 49, 6, 22, RGBA_YELLOW, true);
+		GRRLIB_Rectangle(x + 23, 49, 6, 22, RGBA_YELLOW, true);
+	} else {
+		guVector triangle[] = { { x + 12, 48, 0 }, { x + 32, 60, 0 }, { x + 12, 72, 0 } };
+		u32 colors[] = { RGBA_YELLOW, RGBA_YELLOW, RGBA_YELLOW };
+		GRRLIB_NGoneFilled(triangle, colors, 3);
+	}
+}
+
+void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms,
+	bool show_indicator)
 {
 	if (r->active && r->screen < screen_count(data, r->display, config)) {
 		const Display *d = &displays[r->display];
 		screen_elapsed_ms = rotation_ms - r->started_ms;
 		d->draw(data, r->screen, now_ms);
 		// Hazards fill the screen without a header.
-		if (d->draw != hazards_display_draw)
+		if (show_indicator)
+			rotation_indicator_draw(r->paused, r->display == DISPLAY_HAZARDS);
+		else if (d->draw != hazards_display_draw)
 			header_logo_draw();
 		return;
 	}
