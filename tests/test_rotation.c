@@ -126,7 +126,7 @@ static void test_hazards_finish_to_empty_and_return(void)
 	CHECK(r.active && r.display == DISPLAY_HAZARDS);
 	CHECK(!rotation_scroll_visible(&r));
 
-	rotation_step(&r, &c, 4999, idle, &stub_cb, &s);
+	rotation_step(&r, &c, 4999, new_alert, &stub_cb, &s);
 	CHECK(r.active && r.display == DISPLAY_HAZARDS);
 	CHECK(s.finished[DISPLAY_HAZARDS] == 0);
 
@@ -279,7 +279,13 @@ static void test_paused_display_unavailable(void)
 	rotation_step(&r, &c, 300, new_alert, &stub_cb, &s);
 	s.counts[DISPLAY_LOCAL] = 0;
 	rotation_step(&r, &c, 9300, idle, &stub_cb, &s);
-	CHECK(!r.active && !r.paused);
+	CHECK(!r.active && r.paused);
+	s.counts[DISPLAY_HAZARDS] = 1;
+	rotation_step(&r, &c, 9400, new_alert, &stub_cb, &s);
+	CHECK(r.active && r.display == DISPLAY_HAZARDS);
+	s.counts[DISPLAY_LOCAL] = 1;
+	rotation_step(&r, &c, 18400, idle, &stub_cb, &s);
+	CHECK(r.active && r.paused && r.display == DISPLAY_LOCAL);
 }
 
 int main(void)

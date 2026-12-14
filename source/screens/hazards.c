@@ -53,28 +53,18 @@ static int add_alert(const Alert *a, HazardsView *view, int top)
 	return y - top;
 }
 
-static bool known_alert(const HazardsView *view, const char *id)
-{
-	for (size_t i = 0; i < view->shown_count; i++)
-		if (strcmp(view->shown_ids[i], id) == 0)
-			return true;
-	return alerts_viewed_has(&view->viewed, id);
-}
-
 void hazards_prepare(const WeatherSnapshot *snap, HazardsView *view)
 {
 	const Alerts *alerts = &snap->alerts;
-	for (size_t i = 0; i < alerts->count; i++)
-		if (!known_alert(view, alerts->alerts[i].id))
-			view->new_alert = true;
-	alerts_viewed_update(&view->viewed, snap->alert_fetches);
+	if (alert_history_update(&view->history, alerts, snap->alert_fetches))
+		view->new_alert = true;
 
 	view->shown_count = 0;
 	view->line_count = 0;
 	int y = LIST_PADDING_TOP;
 	for (size_t i = 0; i < alerts->count; i++) {
 		const Alert *a = &alerts->alerts[i];
-		if (alerts_viewed_has(&view->viewed, a->id))
+		if (alerts_viewed_has(&view->history.viewed, a->id))
 			continue;
 		snprintf(view->shown_ids[view->shown_count++], ALERT_ID_MAX, "%s", a->id);
 		y += HAZARD_MARGIN_TOP;
@@ -101,7 +91,7 @@ u32 hazards_ms(const HazardsView *view)
 void hazards_mark_viewed(HazardsView *view)
 {
 	for (size_t i = 0; i < view->shown_count; i++)
-		alerts_viewed_add(&view->viewed, view->shown_ids[i]);
+		alerts_viewed_add(&view->history.viewed, view->shown_ids[i]);
 	view->shown_count = 0;
 	view->line_count = 0;
 	view->content_height = 0;

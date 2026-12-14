@@ -7,6 +7,7 @@ static size_t visible_screen_count(DisplayId id, const Config *config, const Rot
 
 static void start_display(Rotation *r, DisplayId display, uint32_t now_ms)
 {
+	r->active = true;
 	r->display = display;
 	r->screen = 0;
 	r->started_ms = now_ms;
@@ -20,14 +21,12 @@ static void move_display(Rotation *r, const Config *config, uint32_t now_ms, boo
 	for (size_t i = 0; i < DISPLAY_COUNT; i++) {
 		DisplayId next = (DisplayId)((start + i * step) % DISPLAY_COUNT);
 		if (visible_screen_count(next, config, cb, ctx)) {
-			r->active = true;
 			r->selected = next;
 			start_display(r, next, now_ms);
 			return;
 		}
 	}
 	r->active = false;
-	r->paused = false;
 }
 
 void rotation_step(Rotation *r, const Config *config, uint32_t now_ms, RotationInput input,
@@ -38,12 +37,12 @@ void rotation_step(Rotation *r, const Config *config, uint32_t now_ms, RotationI
 	if (input.command == ROTATION_PAUSE && r->active)
 		r->paused = true;
 
-	if (!r->active || input.command == ROTATION_PREVIOUS || input.command == ROTATION_NEXT)
-		move_display(r, config, now_ms, input.command == ROTATION_PREVIOUS, cb, ctx);
-	if (!r->active)
-		return;
-	if (input.new_alert && (r->paused || r->display == DISPLAY_HAZARDS)) {
+	if (input.new_alert && (r->paused || (r->active && r->display != r->selected))) {
 		start_display(r, DISPLAY_HAZARDS, now_ms);
+		return;
+	}
+	if (!r->active || input.command == ROTATION_PREVIOUS || input.command == ROTATION_NEXT) {
+		move_display(r, config, now_ms, input.command == ROTATION_PREVIOUS, cb, ctx);
 		return;
 	}
 
