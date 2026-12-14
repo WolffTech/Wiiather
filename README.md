@@ -83,9 +83,19 @@ press A to save.
 
 | Button | Action |
 | --- | --- |
+| D-pad left / right | Go to the previous or next display |
+| D-pad down | Pause automatic rotation on this display |
+| D-pad up | Resume automatic rotation |
 | A | Open the settings menu |
 | B | Turn music on or off |
 | HOME | Exit to the Homebrew Channel |
+
+While rotation is paused, weather data keeps updating, radar keeps looping,
+and forecasts still scroll or cycle through their pages. Left and right
+skip disabled displays and those without data, and keep rotation paused.
+New alerts temporarily show the Hazards display, then Wiiather returns to
+the display you were watching. Rotation starts automatically each time
+you launch Wiiather.
 
 In the settings menu, use the D-pad to move, A to select and B to go back.
 The displays pause while the menu is open, and changes are saved when it

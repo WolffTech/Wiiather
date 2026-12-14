@@ -216,6 +216,28 @@ void alerts_viewed_add(AlertsViewed *v, const char *id)
 		v->count++;
 }
 
+bool alert_history_update(AlertHistory *history, const Alerts *alerts, uint32_t fetches)
+{
+	alerts_viewed_update(&history->viewed, fetches);
+	bool new_alert = false;
+	for (size_t i = 0; i < alerts->count; i++) {
+		const char *id = alerts->alerts[i].id;
+		size_t pos = 0;
+		while (pos < history->recent_count && strcmp(history->recent_ids[pos], id) != 0)
+			pos++;
+		if (pos == history->recent_count) {
+			new_alert = true;
+			if (history->recent_count < ALERTS_VIEWED_MAX)
+				history->recent_count++;
+			else
+				pos--;
+		}
+		memmove(history->recent_ids + 1, history->recent_ids, pos * sizeof history->recent_ids[0]);
+		snprintf(history->recent_ids[0], ALERT_ID_MAX, "%s", id);
+	}
+	return new_alert;
+}
+
 #define TICK_MS 500
 #define CRAWL_SPEED 100 // px/s
 #define CRAWL_PAUSE_MS 1000 // before and after

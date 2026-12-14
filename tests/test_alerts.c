@@ -173,6 +173,35 @@ static void test_viewed(void)
 	CHECK(alerts_viewed_has(&v, id));
 }
 
+static void test_advisory_returns_after_warning(void)
+{
+	AlertHistory history = { 0 };
+	alerts.count = 1;
+	alerts.alerts[0] = alert("advisory", "Flood Advisory", "Minor", false);
+	CHECK(alert_history_update(&history, &alerts, 1));
+	alerts_viewed_add(&history.viewed, "advisory");
+
+	alerts.alerts[0] = alert("warning", "Tornado Warning", "Extreme", true);
+	CHECK(alert_history_update(&history, &alerts, 2));
+	CHECK(!alert_history_update(&history, &alerts, 11));
+	CHECK(!alerts_viewed_has(&history.viewed, "advisory"));
+
+	alerts.alerts[0] = alert("advisory", "Flood Advisory", "Minor", false);
+	CHECK(!alert_history_update(&history, &alerts, 12));
+}
+
+static void test_active_alert_stays_known(void)
+{
+	AlertHistory history = { 0 };
+	alerts.count = 2;
+	alerts.alerts[0] = alert("advisory", "Flood Advisory", "Minor", false);
+	for (int i = 1; i <= ALERTS_VIEWED_MAX; i++) {
+		snprintf(alerts.alerts[1].id, ALERT_ID_MAX, "warning-%d", i);
+		CHECK(alert_history_update(&history, &alerts, i));
+	}
+	CHECK(!alert_history_update(&history, &alerts, ALERTS_VIEWED_MAX));
+}
+
 static void test_timing(void)
 {
 	// Measured on ws4kp: 5583 px of hazards in a 480 px view ran 107.08 s.
@@ -201,6 +230,8 @@ int main(void)
 	test_expired();
 	test_text();
 	test_viewed();
+	test_advisory_returns_after_warning();
+	test_active_alert_stays_known();
 	test_timing();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

@@ -1,5 +1,7 @@
 #include "displays.h"
 
+#include <grrlib.h>
+
 #define CURRENT_CONDITIONS_MS 9000 // ws4kp's default baseDelay
 #define EXTENDED_SCREEN_MS 9000
 #define LATEST_OBSERVATIONS_MS 9000
@@ -298,14 +300,32 @@ static void display_on_finish(DisplayId id, void *ctx)
 		hazards_mark_viewed(&data->hazards);
 }
 
-void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms)
+void rotation_update(Rotation *r, DisplayData *data, const Config *config, u32 now_ms, RotationCommand command)
 {
 	static const RotationCallbacks callbacks = {
 		display_screen_count,
 		display_screen_ms,
 		display_on_finish,
 	};
-	rotation_step(r, config, now_ms, &callbacks, data);
+	RotationInput input = { command, data->hazards.new_alert && data->hazards.shown_count > 0 };
+	data->hazards.new_alert = false;
+	rotation_step(r, config, now_ms, input, &callbacks, data);
+}
+
+void rotation_indicator_draw(bool paused)
+{
+	const f32 x = SCREEN_WIDTH - 51;
+	const f32 y = SCREEN_HEIGHT - 56;
+	GRRLIB_Rectangle(x, y, 26, 26, 0x001040FF, true);
+	GRRLIB_Rectangle(x, y, 26, 26, RGBA_WHITE, false);
+	if (paused) {
+		GRRLIB_Rectangle(x + 7, y + 6, 4, 14, RGBA_YELLOW, true);
+		GRRLIB_Rectangle(x + 15, y + 6, 4, 14, RGBA_YELLOW, true);
+	} else {
+		guVector triangle[] = { { x + 8, y + 5, 0 }, { x + 21, y + 13, 0 }, { x + 8, y + 21, 0 } };
+		u32 colors[] = { RGBA_YELLOW, RGBA_YELLOW, RGBA_YELLOW };
+		GRRLIB_NGoneFilled(triangle, colors, 3);
+	}
 }
 
 void displays_draw(const Rotation *r, const DisplayData *data, const Config *config, u32 rotation_ms, u32 now_ms)

@@ -5,11 +5,20 @@
 
 #include "config.h"
 
+typedef enum { ROTATION_NONE, ROTATION_PREVIOUS, ROTATION_NEXT, ROTATION_PAUSE, ROTATION_PLAY } RotationCommand;
+
+typedef struct {
+	RotationCommand command;
+	bool new_alert;
+} RotationInput;
+
 typedef struct {
 	DisplayId display;
+	DisplayId selected;
 	size_t screen;
 	uint32_t started_ms;
 	bool active;
+	bool paused;
 } Rotation;
 
 typedef struct {
@@ -18,5 +27,6 @@ typedef struct {
 	void (*on_finish)(DisplayId id, void *ctx);
 } RotationCallbacks;
 
-void rotation_step(Rotation *r, const Config *config, uint32_t now_ms, const RotationCallbacks *cb, void *ctx);
+void rotation_step(Rotation *r, const Config *config, uint32_t now_ms, RotationInput input,
+	const RotationCallbacks *cb, void *ctx);
 bool rotation_scroll_visible(const Rotation *r);

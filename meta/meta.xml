@@ -7,7 +7,9 @@
 	<short_description>WeatherStar 4000 local forecasts</short_description>
 	<long_description>A recreation of The Weather Channel's WeatherStar 4000, based on ws4kp by Matt Walsh. Shows live National Weather Service data for a US location.
 
-Enter a ZIP code on first launch. Press A to open the settings menu, B to toggle music, and HOME to exit.
+Enter a ZIP code on first launch. Use the D-pad to switch displays with left and right, pause rotation with down, and resume with up. Weather keeps updating while paused.
+
+Press A to open the settings menu, B to toggle music, and HOME to exit.
 
 Licensed under the GNU GPL, version 3 or later.
 
