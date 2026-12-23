@@ -18,7 +18,7 @@ static void record(const char *url, uint64_t now, int status, const char *fields
 	char headers[256];
 	snprintf(headers, sizeof headers, "HTTP/1.1 %d\r\n%s\r\n", status, fields);
 	HttpResponse response = { .status = status, .body = "abc", .len = 3, .date = date };
-	http_cache_record(nws, url, ACCEPT, now, headers, &response);
+	http_cache_record(nws, url, ACCEPT, now, headers, response.len, &response);
 }
 
 static void test_hits(void)
@@ -26,7 +26,7 @@ static void test_hits(void)
 	char headers[] = "cAcHe-CoNtRoL: public, MAX-AGE = \"30\" \r\nAge: 10\r\nExpires: Wed, 14 Oct 2026 17:00:00 GMT\r\n";
 	char body[] = "a\0b";
 	HttpResponse response = { .status = 200, .body = body, .len = 3, .date = date };
-	http_cache_record(nws, URL, ACCEPT, 100, headers, &response);
+	http_cache_record(nws, URL, ACCEPT, 100, headers, response.len, &response);
 	assert(response.date == date + 10);
 	body[0] = 'x';
 	HttpResponse hit;
@@ -172,13 +172,13 @@ static void test_spc(void)
 	const char *url = "https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson";
 	HttpResponse response = { .status = 200, .body = "abc", .len = 3, .date = date };
 	char headers[] = "Cache-Control: max-age=3600\r\nAge: 15";
-	http_cache_record(spc, url, ACCEPT, 100, headers, &response);
+	http_cache_record(spc, url, ACCEPT, 100, headers, response.len, &response);
 	assert(response.date == date + 15);
 	HttpResponse hit;
 	assert(http_cache_lookup(spc, url, ACCEPT, 101, &hit) == HTTP_CACHE_MISS);
 	response.status = 429;
 	char retry[] = "Retry-After: 600";
-	http_cache_record(spc, url, ACCEPT, 200, retry, &response);
+	http_cache_record(spc, url, ACCEPT, 200, retry, response.len, &response);
 	assert(http_cache_lookup(spc, url, ACCEPT, 500, &hit) == HTTP_COOLDOWN);
 	assert(http_cache_lookup(spc, url, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
 }
@@ -189,20 +189,67 @@ static void test_bounds(void)
 	HttpResponse response = { .status = 200, .body = body, .len = sizeof body - 1 };
 	char headers[] = "Cache-Control: max-age=7200";
 	HttpResponse hit;
-	http_cache_record(nws, URL, ACCEPT, 800, headers, &response);
+	http_cache_record(nws, URL, ACCEPT, 800, headers, response.len, &response);
 	assert(http_cache_lookup(nws, URL, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
 	response.len = 60000;
 	char url[128];
 	for (int i = 0; i < 5; i++) {
 		char fresh[] = "Cache-Control: max-age=7200";
 		snprintf(url, sizeof url, "%s&n=%d", URL, i);
-		http_cache_record(nws, url, ACCEPT, 800, fresh, &response);
+		http_cache_record(nws, url, ACCEPT, 800, fresh, response.len, &response);
 	}
 	assert(http_cache_lookup(nws, URL "&n=0", ACCEPT, 801, &hit) == HTTP_CACHE_MISS);
 	assert(http_cache_lookup(nws, url, ACCEPT, 801, &hit) == HTTP_CACHE_HIT);
 	assert(!hit.date && hit.len == response.len);
 	free(hit.body);
 	assert(http_cache_lookup(nws, url, ACCEPT, 4400, &hit) == HTTP_CACHE_MISS);
+}
+
+static void test_gzip_wire_length(void)
+{
+	const char *gzip_url = "https://api.weather.gov/gridpoints/DTX/1,2/stations?limit=6";
+	char body[] = "{\"type\":\"FeatureCollection\",\"features\":[]}";
+	HttpResponse response = { .status = 200, .body = body, .len = sizeof body - 1, .date = date };
+	char headers[] = "HTTP/1.1 200 OK\r\nCache-Control: max-age=120\r\nContent-Encoding: gzip\r\nContent-Length: 24\r\n";
+	http_cache_record(nws, gzip_url, ACCEPT, 1000, headers, 24, &response);
+	HttpResponse hit;
+	assert(http_cache_lookup(nws, gzip_url, ACCEPT, 1010, &hit) == HTTP_CACHE_HIT);
+	assert(hit.len == response.len && strcmp(hit.body, body) == 0);
+	free(hit.body);
+
+	const char *trunc_url = "https://api.weather.gov/gridpoints/DTX/3,4/stations?limit=6";
+	char trunc_headers[] =
+		"HTTP/1.1 200 OK\r\nCache-Control: max-age=120\r\nContent-Encoding: gzip\r\nContent-Length: 24\r\n";
+	http_cache_record(nws, trunc_url, ACCEPT, 1000, trunc_headers, 18, &response);
+	assert(http_cache_lookup(nws, trunc_url, ACCEPT, 1010, &hit) == HTTP_CACHE_MISS);
+}
+
+static void test_pacing(void)
+{
+	HttpProvider *iem = http_provider("mesonet.agron.iastate.edu", true);
+	HttpProvider *mapclick = http_provider("forecast.weather.gov", true);
+	assert(iem && mapclick && iem != mapclick);
+	assert(http_provider_pace_delay(NULL, 1000) == 0);
+	assert(http_provider_pace_delay(iem, 1000) == 0);
+
+	http_provider_note_request(iem, 1000);
+	assert(http_provider_pace_delay(iem, 1000) == 200);
+	assert(http_provider_pace_delay(iem, 1050) == 150);
+	assert(http_provider_pace_delay(iem, 1199) == 1);
+	assert(http_provider_pace_delay(iem, 1200) == 0);
+	assert(http_provider_pace_delay(iem, 1500) == 0);
+	assert(http_provider_pace_delay(iem, 900) == 0);
+	assert(http_provider_pace_delay(mapclick, 1005) == 0);
+
+	const char *radar_url = "https://mesonet.agron.iastate.edu/cache/tile.png";
+	char body[] = "png";
+	HttpResponse response = { .status = 200, .body = body, .len = 3, .date = date };
+	char headers[] = "Cache-Control: max-age=300\r\nContent-Length: 3\r\n";
+	http_cache_record(iem, radar_url, "image/png", 10, headers, 3, &response);
+	HttpResponse hit;
+	assert(http_cache_lookup(iem, radar_url, "image/png", 11, &hit) == HTTP_CACHE_HIT);
+	free(hit.body);
+	assert(http_provider_pace_delay(iem, 1050) == 150);
 }
 
 int main(void)
@@ -219,6 +266,8 @@ int main(void)
 	test_rate_limit();
 	test_spc();
 	test_bounds();
+	test_gzip_wire_length();
+	test_pacing();
 	test_backoff();
 	test_server_retry_after();
 	puts("all tests passed");

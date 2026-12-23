@@ -196,8 +196,11 @@ static bool select_observation(json_t *root, const char *station_id, time_t now,
 
 GridResult nws_get_current_observation(const NwsPoint *point, Observation *out, char *err, size_t err_len)
 {
+	char url[200];
+	const char *sep = strchr(point->observation_stations_url, '?') ? "&" : "?";
+	snprintf(url, sizeof url, "%s%slimit=%d", point->observation_stations_url, sep, MAX_STATIONS);
 	json_t *stations;
-	GridResult result = fetch_json(point->observation_stations_url, GEOJSON, NULL, &stations, err, err_len);
+	GridResult result = fetch_json(url, GEOJSON, NULL, &stations, err, err_len);
 	if (result != GRID_OK)
 		return result;
 

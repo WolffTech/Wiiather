@@ -13,11 +13,14 @@
 #define MAX_RESPONSE_AGE 86400
 #define DEFAULT_RETRY 60
 #define MAX_BACKOFF 900
+#define MIN_REQUEST_INTERVAL_MS 200
 
 struct HttpProvider {
 	const char *host;
 	uint64_t retry_at;
+	uint64_t last_request_ms;
 	unsigned backoff;
+	bool has_request;
 	bool skip_cache;
 };
 
@@ -49,6 +52,24 @@ void http_provider_failure(HttpProvider *provider, uint64_t now)
 	unsigned delay = provider->backoff ? provider->backoff * 2 : DEFAULT_RETRY;
 	provider->backoff = delay < MAX_BACKOFF ? delay : MAX_BACKOFF;
 	provider->retry_at = now + provider->backoff;
+}
+
+unsigned http_provider_pace_delay(const HttpProvider *provider, uint64_t now_ms)
+{
+	if (!provider || !provider->has_request || now_ms < provider->last_request_ms)
+		return 0;
+	uint64_t elapsed = now_ms - provider->last_request_ms;
+	if (elapsed >= MIN_REQUEST_INTERVAL_MS)
+		return 0;
+	return (unsigned)(MIN_REQUEST_INTERVAL_MS - elapsed);
+}
+
+void http_provider_note_request(HttpProvider *provider, uint64_t now_ms)
+{
+	if (!provider)
+		return;
+	provider->last_request_ms = now_ms;
+	provider->has_request = true;
 }
 
 typedef struct {
@@ -157,7 +178,7 @@ static time_t retry_delay(const char *value, time_t date)
 }
 
 void http_cache_record(HttpProvider *provider, const char *url, const char *accept, uint64_t now, char *headers,
-	HttpResponse *response)
+	size_t wire_len, HttpResponse *response)
 {
 	if (!provider)
 		return;
@@ -189,8 +210,11 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 			utc_parse_http_date(value, &expires);
 		else if (!strcasecmp(line, "Vary") && strchr(value, '*'))
 			cacheable = false;
-		else if (!strcasecmp(line, "Content-Length") && seconds(value) != (long)response->len)
-			cacheable = false;
+		else if (!strcasecmp(line, "Content-Length")) {
+			long expected = seconds(value);
+			if (expected < 0 || (size_t)expected != wire_len)
+				cacheable = false;
+		}
 		else if (!strcasecmp(line, "Retry-After"))
 			retry = value;
 	}

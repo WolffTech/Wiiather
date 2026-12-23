@@ -514,9 +514,9 @@ static void *worker(void *arg)
 		bool refresh = gettime() >= next_refresh;
 		if (refresh)
 			ready = refresh_current(version, &home);
-		refresh_spc(&loc, version, location_changed);
 		if (ready)
 			refresh_products(&loc, version, units, &home, refresh);
+		refresh_spc(&loc, version, location_changed);
 		if (refresh) {
 			unsigned delay = ready ? REFRESH_SECONDS : RETRY_SECONDS;
 			next_refresh = gettime() + secs_to_ticks(delay);
