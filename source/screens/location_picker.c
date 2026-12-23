@@ -19,16 +19,31 @@ static const TextStyle digit_style = { FONT_STAR4000_LARGE_32, RGBA_WHITE, true,
 static const TextStyle cursor_style = { FONT_STAR4000_LARGE_32, RGBA_YELLOW, true, false, 0 };
 static const TextStyle preview_style = { FONT_STAR4000_LARGE_20, RGBA_YELLOW, true, true, 24 };
 
+static void update_preview(LocationPicker *p)
+{
+	Location loc;
+	if (location_from_zip(zip_entry_value(&p->entry), &loc)) {
+		char city[64];
+		location_nearest_city(&loc, city, sizeof city);
+		snprintf(p->preview, sizeof p->preview, "Near %s", city);
+	} else {
+		snprintf(p->preview, sizeof p->preview, "ZIP code not found");
+	}
+}
+
 LocationPicker location_picker_make(const Location *current)
 {
-	return (LocationPicker){
+	LocationPicker p = {
 		.entry = zip_entry_make(current ? current->zip : 0),
 		.cancelable = current != NULL,
 	};
+	update_preview(&p);
+	return p;
 }
 
 PickerResult location_picker_update(LocationPicker *p, u32 pressed, Location *chosen)
 {
+	uint32_t before = zip_entry_value(&p->entry);
 	if (pressed & WPAD_BUTTON_UP)
 		zip_entry_step(&p->entry, 1);
 	if (pressed & WPAD_BUTTON_DOWN)
@@ -37,6 +52,8 @@ PickerResult location_picker_update(LocationPicker *p, u32 pressed, Location *ch
 		zip_entry_move(&p->entry, -1);
 	if (pressed & WPAD_BUTTON_RIGHT)
 		zip_entry_move(&p->entry, 1);
+	if (zip_entry_value(&p->entry) != before)
+		update_preview(p);
 
 	if ((pressed & WPAD_BUTTON_A) && location_from_zip(zip_entry_value(&p->entry), chosen))
 		return PICKER_CHOSEN;
@@ -71,16 +88,7 @@ void location_picker_draw(const LocationPicker *p)
 		}
 	}
 
-	Location loc;
-	char preview[96];
-	if (location_from_zip(zip_entry_value(&p->entry), &loc)) {
-		char city[64];
-		location_nearest_city(&loc, city, sizeof city);
-		snprintf(preview, sizeof preview, "Near %s", city);
-	} else {
-		snprintf(preview, sizeof preview, "ZIP code not found");
-	}
-	gfx_text(&preview_style, 320, 285, ALIGN_CENTER, preview);
+	gfx_text(&preview_style, 320, 285, ALIGN_CENTER, p->preview);
 
 	scroll_draw(p->cancelable ? "D-Pad: Edit  A: Save  B: Back" : "D-Pad: Edit  A: Save");
 	header_logo_draw();

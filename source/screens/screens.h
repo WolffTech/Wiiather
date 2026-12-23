@@ -136,11 +136,15 @@ void local_forecast_draw(const LocalForecastPages *pages, size_t page);
 // Extended Forecast: three days per screen.
 #define EXTENDED_DAYS_PER_SCREEN 3
 #define EXTENDED_SCREENS 2
+#define EXTENDED_MAX_DAYS (EXTENDED_DAYS_PER_SCREEN * EXTENDED_SCREENS)
+#define EXTENDED_CONDITION_LINES 3
 
 typedef struct {
 	size_t count;
-	ExtendedDay days[EXTENDED_DAYS_PER_SCREEN * EXTENDED_SCREENS];
-	IconId icons[EXTENDED_DAYS_PER_SCREEN * EXTENDED_SCREENS];
+	ExtendedDay days[EXTENDED_MAX_DAYS];
+	IconId icons[EXTENDED_MAX_DAYS];
+	size_t line_count[EXTENDED_MAX_DAYS];
+	char lines[EXTENDED_MAX_DAYS][EXTENDED_CONDITION_LINES][GFX_LINE_MAX];
 } ExtendedForecastView;
 
 void extended_forecast_prepare(const Forecast *f, Units units, ExtendedForecastView *out);

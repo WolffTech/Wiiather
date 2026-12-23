@@ -11,6 +11,11 @@ static const TextStyle clock_style = { FONT_STAR4000_SMALL_32, RGBA_WHITE, true,
 static const TextStyle scroll_style = { FONT_STAR4000_32, RGBA_WHITE, true, false, 0 };
 
 static bool clock_24h;
+static bool clock_cached;
+static time_t cached_now;
+static bool cached_24h;
+static char cached_clock[16];
+static char cached_date[16];
 
 void header_set_clock_24h(bool on)
 {
@@ -57,15 +62,19 @@ void header_draw(const char *title_top, const char *title_bottom, bool noaa_logo
 	// The Wii RTC holds local time, so localtime() with no TZ set yields the
 	// wall clock the user configured in the System Menu.
 	time_t now = time(NULL);
-	struct tm tm;
-	localtime_r(&now, &tm);
-	char clock[16], date[16];
-	clock_format(&tm, clock_24h, true, clock, sizeof clock);
-	strftime(date, sizeof date, " %a %b ", &tm);
-	snprintf(date + 9, sizeof date - 9, "%2d", tm.tm_mday);
-	upcase(date);
-	gfx_text(&clock_style, 585, 30, ALIGN_RIGHT, clock);
-	gfx_text(&clock_style, 585, 52, ALIGN_RIGHT, date);
+	if (!clock_cached || now != cached_now || clock_24h != cached_24h) {
+		struct tm tm;
+		localtime_r(&now, &tm);
+		clock_format(&tm, clock_24h, true, cached_clock, sizeof cached_clock);
+		strftime(cached_date, sizeof cached_date, " %a %b ", &tm);
+		snprintf(cached_date + 9, sizeof cached_date - 9, "%2d", tm.tm_mday);
+		upcase(cached_date);
+		cached_now = now;
+		cached_24h = clock_24h;
+		clock_cached = true;
+	}
+	gfx_text(&clock_style, 585, 30, ALIGN_RIGHT, cached_clock);
+	gfx_text(&clock_style, 585, 52, ALIGN_RIGHT, cached_date);
 }
 
 void scroll_draw(const char *text)

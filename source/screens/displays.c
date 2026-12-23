@@ -289,31 +289,45 @@ DisplayDiagnostic displays_diagnostic(const DisplayData *data, const WeatherSnap
 	return display_diagnostic(config, snap, id, screen_count(data, id, config), items);
 }
 
-void displays_prepare(const WeatherSnapshot *snap, DisplayData *out)
+void displays_prepare(const WeatherSnapshot *snap, DisplayData *out, uint32_t dirty)
 {
-	out->has_current = snap->status == WEATHER_READY;
-	out->stale = snap->observation.stale;
-	if (out->has_current)
-		format_current_conditions(&snap->observation, snap->units, &out->current);
-	if (snap->has_forecast) {
-		local_forecast_prepare(&snap->forecast, &out->local);
-		extended_forecast_prepare(&snap->forecast, snap->units, &out->extended);
-	} else {
-		out->local.page_count = 0;
-		out->extended.count = 0;
+	if (dirty & WEATHER_DIRTY_CURRENT) {
+		out->has_current = snap->status == WEATHER_READY;
+		out->stale = snap->observation.stale;
+		if (out->has_current)
+			format_current_conditions(&snap->observation, snap->units, &out->current);
 	}
-	hourly_view_prepare(snap, &out->hourly);
-	hourly_graph_view_prepare(snap, &out->hourly_graph);
-	travel_forecast_prepare(&snap->travel, snap->units, &out->travel);
-	regional_forecast_prepare(&snap->regional, snap->units, &out->regional);
-	if (snap->has_latest_observations)
-		latest_observations_prepare(&snap->latest_observations, snap->units, &out->latest_observations);
-	else
-		out->latest_observations.count = 0;
-	almanac_view_prepare(snap, &out->almanac);
-	spc_outlook_view_prepare(snap, &out->spc_outlook);
-	radar_view_prepare(snap, &out->radar);
-	hazards_prepare(snap, &out->hazards);
+	if (dirty & WEATHER_DIRTY_FORECAST) {
+		if (snap->has_forecast) {
+			local_forecast_prepare(&snap->forecast, &out->local);
+			extended_forecast_prepare(&snap->forecast, snap->units, &out->extended);
+		} else {
+			out->local.page_count = 0;
+			out->extended.count = 0;
+		}
+	}
+	if (dirty & WEATHER_DIRTY_HOURLY) {
+		hourly_view_prepare(snap, &out->hourly);
+		hourly_graph_view_prepare(snap, &out->hourly_graph);
+	}
+	if (dirty & WEATHER_DIRTY_TRAVEL)
+		travel_forecast_prepare(&snap->travel, snap->units, &out->travel);
+	if (dirty & WEATHER_DIRTY_REGIONAL)
+		regional_forecast_prepare(&snap->regional, snap->units, &out->regional);
+	if (dirty & WEATHER_DIRTY_LATEST) {
+		if (snap->has_latest_observations)
+			latest_observations_prepare(&snap->latest_observations, snap->units, &out->latest_observations);
+		else
+			out->latest_observations.count = 0;
+	}
+	if (dirty & WEATHER_DIRTY_ALMANAC)
+		almanac_view_prepare(snap, &out->almanac);
+	if (dirty & WEATHER_DIRTY_SPC)
+		spc_outlook_view_prepare(snap, &out->spc_outlook);
+	if (dirty & WEATHER_DIRTY_RADAR)
+		radar_view_prepare(snap, &out->radar);
+	if (dirty & WEATHER_DIRTY_ALERTS)
+		hazards_prepare(snap, &out->hazards);
 }
 
 void displays_tick(const WeatherSnapshot *snap, DisplayData *data)

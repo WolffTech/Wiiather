@@ -7,6 +7,7 @@
 typedef struct {
 	ZipEntry entry;
 	bool cancelable; // false on first run, when there is no location to go back to
+	char preview[96];
 } LocationPicker;
 
 typedef enum { PICKER_OPEN, PICKER_CHOSEN, PICKER_CANCELED } PickerResult;

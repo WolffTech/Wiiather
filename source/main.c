@@ -67,7 +67,6 @@ int main(int argc, char **argv)
 	bool show_indicator = false;
 	u32 indicator_started_ms = 0;
 	ScrollBar scroll_bar = { 0 };
-	u32 shown_generation = 0;
 	bool picking = !config.has_location;
 	LocationPicker picker = location_picker_make(NULL);
 	bool in_menu = false;
@@ -108,11 +107,9 @@ int main(int argc, char **argv)
 			scaled_ms %= percent;
 		}
 		last_ms = now_ms;
-		weather_snapshot(&snap);
-		if (snap.generation != shown_generation) {
-			displays_prepare(&snap, &data);
-			shown_generation = snap.generation;
-		}
+		uint32_t dirty = 0;
+		if (weather_snapshot_update(&snap, &dirty))
+			displays_prepare(&snap, &data, dirty);
 		displays_tick(&snap, &data);
 
 		if (picking) {
@@ -166,7 +163,7 @@ int main(int argc, char **argv)
 				continue;
 			}
 		} else if ((pressed & WPAD_BUTTON_A) && config.has_location) {
-			menu = settings_menu_make();
+			menu = settings_menu_make(&config.location);
 			menu_changes = 0;
 			in_menu = true;
 			settings_menu_draw(&menu, &config, &snap, &data);

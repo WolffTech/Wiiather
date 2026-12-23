@@ -26,13 +26,14 @@ static const TextStyle value_style = { FONT_STAR4000_LARGE_32, RGBA_WHITE, true,
 
 void extended_forecast_prepare(const Forecast *f, Units units, ExtendedForecastView *out)
 {
-	out->count = forecast_extended_days(f, out->days, EXTENDED_DAYS_PER_SCREEN * EXTENDED_SCREENS);
+	out->count = forecast_extended_days(f, out->days, EXTENDED_MAX_DAYS);
 	for (size_t i = 0; i < out->count; i++) {
 		ExtendedDay *day = &out->days[i];
 		out->icons[i] = nws_large_icon(day->icon_url);
 		// The forecast may still be in the old units until it's refetched.
 		day->low = units_temperature_convert(day->low, f->units, units);
 		day->high = units_temperature_convert(day->high, f->units, units);
+		out->line_count[i] = gfx_wrap(FONT_STAR4000_32, day->text, DAY_WIDTH, out->lines[i], EXTENDED_CONDITION_LINES);
 	}
 }
 
@@ -48,8 +49,9 @@ static void temperature_block(f32 left, f32 top, const TextStyle *label_style, c
 	gfx_text(&value_style, center, top + gfx_line_height(FONT_STAR4000_32) + VALUE_GAP, ALIGN_CENTER, text);
 }
 
-static void draw_day(const ExtendedDay *day, IconId icon_id, f32 left, u32 time_ms)
+static void draw_day(const ExtendedForecastView *view, size_t index, f32 left, u32 time_ms)
 {
+	const ExtendedDay *day = &view->days[index];
 	f32 center = left + DAY_WIDTH / 2.0f;
 	f32 line = gfx_line_height(FONT_STAR4000_32);
 	f32 top = DAY_TOP;
@@ -62,16 +64,14 @@ static void draw_day(const ExtendedDay *day, IconId icon_id, f32 left, u32 time_
 	top += line;
 
 	// img { max-height: 75px } keeps the aspect ratio.
-	const IconAsset *icon = &icon_assets[icon_id];
+	const IconAsset *icon = &icon_assets[view->icons[index]];
 	f32 h = icon->h > ICON_HEIGHT ? ICON_HEIGHT : icon->h;
 	f32 w = icon->w * h / icon->h;
-	gfx_icon_scaled(icon_id, center - w / 2, top, w, h, time_ms);
+	gfx_icon_scaled(view->icons[index], center - w / 2, top, w, h, time_ms);
 	top += ICON_HEIGHT + CONDITION_GAP;
 
-	char lines[3][GFX_LINE_MAX];
-	size_t n = gfx_wrap(FONT_STAR4000_32, day->text, DAY_WIDTH, lines, 3);
-	for (size_t i = 0; i < n; i++)
-		gfx_text(&text_style, center, top + i * line, ALIGN_CENTER, lines[i]);
+	for (size_t i = 0; i < view->line_count[index]; i++)
+		gfx_text(&text_style, center, top + i * line, ALIGN_CENTER, view->lines[index][i]);
 	top += CONDITION_HEIGHT;
 
 	temperature_block(left, top, &low_style, "Lo", day->has_low, day->low);
@@ -82,5 +82,5 @@ void extended_forecast_draw(const ExtendedForecastView *view, size_t screen, u32
 {
 	size_t first = screen * EXTENDED_DAYS_PER_SCREEN;
 	for (size_t i = 0; i < EXTENDED_DAYS_PER_SCREEN && first + i < view->count; i++)
-		draw_day(&view->days[first + i], view->icons[first + i], DAY_LEFT + i * DAY_PITCH, time_ms);
+		draw_day(view, first + i, DAY_LEFT + i * DAY_PITCH, time_ms);
 }
