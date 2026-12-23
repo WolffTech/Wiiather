@@ -117,51 +117,118 @@ f32 gfx_text_width(FontId font, const char *text)
 	return width;
 }
 
-static void draw_run(FontId font, f32 x, f32 baseline, u32 color, const char *text)
+typedef struct {
+	f32 dx, dy;
+	u32 color;
+} TextPass;
+
+static void draw_text_passes(const TextStyle *style, f32 x, f32 top, TextAlign align, const char *text,
+	bool has_outline, f32 drop_x, f32 drop_y)
 {
-	const FontAsset *f = &font_assets[font];
-	f32 pen = x;
+	GRRLIB_texImg *tex = font_tex[style->font];
+	if (!tex || !tex->data)
+		return;
+	const FontAsset *f = &font_assets[style->font];
+	size_t visible = 0;
+	int width = 0;
 	for (const u8 *p = (const u8 *)text; *p; p++) {
 		const GlyphInfo *g = &f->glyphs[*p];
-		if (g->w && g->h) {
-			GRRLIB_DrawPart(floorf(pen + g->xoff + 0.5f), floorf(baseline + g->yoff + 0.5f), g->x, g->y,
-				g->w, g->h, font_tex[font], 0, 1, 1, color);
-		}
-		pen += g->advance;
+		if (g->w && g->h)
+			visible++;
+		width += g->advance;
 	}
-}
+	if (!visible)
+		return;
 
-// Chrome fakes bold by thickening outlines without changing advances;
-// overdrawing one pixel to the right approximates that.
-static void draw_weighted(const TextStyle *style, f32 x, f32 baseline, u32 color, const char *text)
-{
-	draw_run(style->font, x, baseline, color, text);
+	f32 content = f->ascent + f->descent;
+	f32 line_height = style->line_height > 0 ? style->line_height : gfx_line_height(style->font);
+	f32 baseline = top + floorf((line_height - content) / 2) + f->ascent;
+	if (align == ALIGN_CENTER)
+		x -= width / 2.0f;
+	else if (align == ALIGN_RIGHT)
+		x -= width;
+
+	TextPass passes[20];
+	size_t pass_count = 0;
+	if (has_outline) {
+		const f32 outline[9][2] = {
+			{ drop_x, drop_y }, { -1.5f, -1.5f }, { 0, -1.5f }, { 1.5f, -1.5f }, { 1.5f, 0 },
+			{ 1.5f, 1.5f }, { 0, 1.5f }, { -1.5f, 1.5f }, { -1.5f, 0 },
+		};
+		u32 shadow_color = style->color & 0xFF;
+		for (size_t i = 0; i < 9; i++) {
+			passes[pass_count++] = (TextPass){ outline[i][0], outline[i][1], shadow_color };
+			if (style->bold)
+				passes[pass_count++] = (TextPass){ outline[i][0] + 1, outline[i][1], shadow_color };
+		}
+	}
+	passes[pass_count++] = (TextPass){ 0, 0, style->color };
 	if (style->bold)
-		draw_run(style->font, x + 1, baseline, color, text);
+		passes[pass_count++] = (TextPass){ 1, 0, style->color };
+
+	GXTexObj tex_obj;
+	GX_InitTexObj(&tex_obj, tex->data, tex->w, tex->h, tex->format, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	if (!GRRLIB_GetAntiAliasing())
+		GX_InitTexObjLOD(&tex_obj, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, 0, 0, 0);
+	GX_LoadTexObj(&tex_obj, GX_TEXMAP0);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+
+	f32 inv_w = 1.0f / tex->w;
+	f32 inv_h = 1.0f / tex->h;
+	f32 eps_s = 0.001f * inv_w;
+	f32 eps_t = 0.001f * inv_h;
+	size_t remaining = visible * pass_count;
+	size_t batch = remaining < 16383 ? remaining : 16383;
+	GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)(batch * 4));
+	size_t emitted = 0;
+	for (size_t i = 0; i < pass_count; i++) {
+		f32 pen = x + passes[i].dx;
+		f32 py = baseline + passes[i].dy;
+		u32 color = passes[i].color;
+		for (const u8 *p = (const u8 *)text; *p; p++) {
+			const GlyphInfo *g = &f->glyphs[*p];
+			if (g->w && g->h) {
+				if (emitted == batch) {
+					GX_End();
+					remaining -= batch;
+					batch = remaining < 16383 ? remaining : 16383;
+					GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)(batch * 4));
+					emitted = 0;
+				}
+				f32 x0 = floorf(pen + g->xoff + 0.5f);
+				f32 y0 = floorf(py + g->yoff + 0.5f);
+				f32 x1 = x0 + g->w;
+				f32 y1 = y0 + g->h;
+				f32 s1 = g->x * inv_w + eps_s;
+				f32 s2 = (g->x + g->w) * inv_w - eps_s;
+				f32 t1 = g->y * inv_h + eps_t;
+				f32 t2 = (g->y + g->h) * inv_h - eps_t;
+				GX_Position3f32(x0, y0, 0.0f);
+				GX_Color1u32(color);
+				GX_TexCoord2f32(s1, t1);
+				GX_Position3f32(x1, y0, 0.0f);
+				GX_Color1u32(color);
+				GX_TexCoord2f32(s2, t1);
+				GX_Position3f32(x1, y1, 0.0f);
+				GX_Color1u32(color);
+				GX_TexCoord2f32(s2, t2);
+				GX_Position3f32(x0, y1, 0.0f);
+				GX_Color1u32(color);
+				GX_TexCoord2f32(s1, t2);
+				emitted++;
+			}
+			pen += g->advance;
+		}
+	}
+	GX_End();
+	GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_NONE);
 }
 
 void gfx_text(const TextStyle *style, f32 x, f32 top, TextAlign align, const char *text)
 {
-	const FontAsset *f = &font_assets[style->font];
-	f32 content = f->ascent + f->descent;
-	f32 line_height = style->line_height > 0 ? style->line_height : gfx_line_height(style->font);
-	f32 baseline = top + floorf((line_height - content) / 2) + f->ascent;
-
-	f32 width = gfx_text_width(style->font, text);
-	if (align == ALIGN_CENTER)
-		x -= width / 2;
-	else if (align == ALIGN_RIGHT)
-		x -= width;
-
-	if (style->shadow) {
-		static const f32 outline[][2] = {
-			{ 3, 3 }, { -1.5f, -1.5f }, { 0, -1.5f }, { 1.5f, -1.5f }, { 1.5f, 0 },
-			{ 1.5f, 1.5f }, { 0, 1.5f }, { -1.5f, 1.5f }, { -1.5f, 0 },
-		};
-		for (size_t i = 0; i < sizeof outline / sizeof outline[0]; i++)
-			draw_weighted(style, x + outline[i][0], baseline + outline[i][1], style->color & 0xFF, text);
-	}
-	draw_weighted(style, x, baseline, style->color, text);
+	draw_text_passes(style, x, top, align, text, style->shadow, 3, 3);
 }
 
 void gfx_image(ImageId id, f32 x, f32 y)
@@ -225,16 +292,17 @@ static GRRLIB_texImg *load_png(const MapTileAsset *asset)
 	if (!png_image_begin_read_from_memory(&image, asset->png, asset->size))
 		return NULL;
 	image.format = PNG_FORMAT_RGBA;
-	u32 *pixels = malloc(PNG_IMAGE_SIZE(image));
+	u8 *pixels = malloc(PNG_IMAGE_SIZE(image));
 	GRRLIB_texImg *tex = NULL;
 	if (pixels && png_image_finish_read(&image, NULL, pixels, 0, NULL))
 		tex = GRRLIB_CreateEmptyTexture(image.width, image.height);
 	png_image_free(&image);
+	if (tex && !tex->data) {
+		GRRLIB_FreeTexture(tex);
+		tex = NULL;
+	}
 	if (tex) {
-		// Big-endian RGBA bytes read as a u32 are GRRLIB's 0xRRGGBBAA.
-		for (u32 y = 0; y < image.height; y++)
-			for (u32 x = 0; x < image.width; x++)
-				GRRLIB_SetPixelTotexImg(x, y, tex, pixels[y * image.width + x]);
+		gfx_swizzle_rgba8_bytes(tex->data, pixels, image.width, image.height, tex->w);
 		GRRLIB_FlushTex(tex);
 	}
 	free(pixels);
@@ -286,4 +354,9 @@ void gfx_map(MapId map, f32 src_x, f32 src_y, f32 scale, f32 x, f32 y, f32 w, f3
 		}
 	}
 	GRRLIB_SetAntiAliasing(false);
+}
+
+void gfx_text_outline(const TextStyle *style, f32 x, f32 top, TextAlign align, const char *text)
+{
+	draw_text_passes(style, x, top, align, text, true, 0, 0);
 }

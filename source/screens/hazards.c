@@ -15,7 +15,6 @@
 #define HAZARD_PADDING_BOTTOM 10
 
 static const TextStyle text_style = { FONT_STAR4000_32, RGBA_WHITE, false, false, 0 };
-static const TextStyle outline_style = { FONT_STAR4000_32, RGBA_BLACK, false, false, 0 };
 
 // text-transform: uppercase for Latin-1.
 static void upcase(char *s)
@@ -102,17 +101,10 @@ void hazards_draw(const HazardsView *view, u32 elapsed_ms)
 	GRRLIB_Rectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, RGBA_HAZARD_RED, true);
 	int offset = scroll_timing_offset(HAZARDS_SCROLL_TIMING, view->content_height, VIEW_HEIGHT, elapsed_ms);
 	const int line_height = gfx_line_height(FONT_STAR4000_32);
-	// text-shadow with a zero offset: just the 1.5px outline.
-	static const f32 outline[][2] = {
-		{ 0, 0 }, { -1.5f, -1.5f }, { 0, -1.5f }, { 1.5f, -1.5f }, { 1.5f, 0 },
-		{ 1.5f, 1.5f }, { 0, 1.5f }, { -1.5f, 1.5f }, { -1.5f, 0 },
-	};
 	for (size_t i = 0; i < view->line_count; i++) {
 		int top = view->line_top[i] - offset;
 		if (top + line_height < 0 || top >= VIEW_HEIGHT)
 			continue;
-		for (size_t j = 0; j < sizeof outline / sizeof outline[0]; j++)
-			gfx_text(&outline_style, TEXT_LEFT + outline[j][0], top + outline[j][1], ALIGN_LEFT, view->lines[i]);
-		gfx_text(&text_style, TEXT_LEFT, top, ALIGN_LEFT, view->lines[i]);
+		gfx_text_outline(&text_style, TEXT_LEFT, top, ALIGN_LEFT, view->lines[i]);
 	}
 }
