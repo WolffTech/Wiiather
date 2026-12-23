@@ -1,10 +1,47 @@
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// Reads a whole file smaller than `max` bytes. The caller frees the result.
+static char *read_file(const char *path, size_t max, size_t *len)
+{
+	*len = 0;
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return NULL;
+	if (fseek(f, 0, SEEK_END) != 0) {
+		fclose(f);
+		return NULL;
+	}
+	long size = ftell(f);
+	if (size <= 0 || (size_t)size >= max || fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return NULL;
+	}
+	size_t expected = (size_t)size;
+	char *data = malloc(expected);
+	if (!data) {
+		fclose(f);
+		return NULL;
+	}
+	size_t got = fread(data, 1, expected, f);
+	bool whole = got == expected && fgetc(f) == EOF && feof(f) && !ferror(f);
+	fclose(f);
+	if (!whole) {
+		free(data);
+		return NULL;
+	}
+	*len = got;
+	return data;
+}
+
+#ifndef CA_UPDATE_TEST_READ_FILE
 #include "ca_update.h"
 
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "ca_bundle.h"
@@ -45,23 +82,6 @@ static bool signed_by_project(const void *pem, size_t len, const void *sig, size
 		  mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, sizeof hash, sig, sig_len) == 0;
 	mbedtls_pk_free(&pk);
 	return ok;
-}
-
-// Reads a whole file of at most `max` bytes. The caller frees the result.
-static char *read_file(const char *path, size_t max, size_t *len)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return NULL;
-	char *data = malloc(max);
-	*len = data ? fread(data, 1, max, f) : 0;
-	bool whole = data && *len > 0 && *len < max && feof(f);
-	fclose(f);
-	if (!whole) {
-		free(data);
-		return NULL;
-	}
-	return data;
 }
 
 // Installs a signed bundle at least as new as the current one. Equal dates
@@ -135,3 +155,4 @@ bool ca_update_check(bool unverified)
 	http_response_free(&pem);
 	return newer;
 }
+#endif
