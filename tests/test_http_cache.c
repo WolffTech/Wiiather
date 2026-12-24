@@ -60,9 +60,9 @@ static void test_invalidate(void)
 	HttpLookup blocked = http_cache_lookup(nws, OTHER, ACCEPT, 151, &hit);
 	assert(blocked != HTTP_CACHE_MISS && blocked != HTTP_CACHE_HIT);
 	assert(http_cache_lookup(nws, point, ACCEPT, 151, &hit) == blocked);
-	assert(http_cache_lookup(nws, point, ACCEPT, 160, &hit) == HTTP_CACHE_MISS);
 	assert(http_cache_lookup(nws, URL, ACCEPT, 160, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
+	assert(http_cache_lookup(nws, point, ACCEPT, 210, &hit) == HTTP_CACHE_MISS);
 }
 
 static void test_skipped(void)
@@ -110,16 +110,24 @@ static void test_rate_limit(void)
 	assert(http_cache_lookup(nws, URL, ACCEPT, 301, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
 	assert(http_cache_lookup(other, "https://forecast.weather.gov/", ACCEPT, 301, &hit) == HTTP_CACHE_MISS);
-	assert_retry_at(325);
+	assert_retry_at(360);
 
-	record(OTHER, 400, 429, "retry-after: Wed, 14 Oct 2026 16:50:00 GMT");
-	assert_retry_at(433);
-	record(OTHER, 500, 429, "Retry-After: -1");
-	assert_retry_at(560);
-	record(OTHER, 600, 429, "");
-	assert_retry_at(660);
-	record(OTHER, 660, 429, "Retry-After: 99999999999999999999999");
+	record(OTHER, 360, 429, "Retry-After: 0");
+	assert_retry_at(480);
+	record(OTHER, 480, 429, "");
 	assert_retry_at(720);
+	record(OTHER, 720, 429, "Retry-After: -1");
+	assert_retry_at(1200);
+	record(OTHER, 1200, 429, "Retry-After: 99999999999999999999999");
+	assert_retry_at(2100);
+	record(OTHER, 2100, 429, "Retry-After: 1200");
+	assert_retry_at(3300);
+
+	record(URL, 3300, 200, "");
+	record(OTHER, 3300, 429, "");
+	assert_retry_at(3360);
+	record(OTHER, 3360, 429, "retry-after: Wed, 14 Oct 2026 17:00:00 GMT");
+	assert_retry_at(3993);
 }
 
 static void test_backoff(void)
@@ -163,7 +171,7 @@ static void test_server_retry_after(void)
 	record(OTHER, 9100, 504, "Retry-After: invalid");
 	assert_retry_at(9340);
 	record(OTHER, 9340, 429, "Retry-After: 25");
-	assert_retry_at(9365);
+	assert_retry_at(9820);
 }
 
 static void test_spc(void)
@@ -233,11 +241,11 @@ static void test_pacing(void)
 	assert(http_provider_pace_delay(iem, 1000) == 0);
 
 	http_provider_note_request(iem, 1000);
-	assert(http_provider_pace_delay(iem, 1000) == 200);
-	assert(http_provider_pace_delay(iem, 1050) == 150);
-	assert(http_provider_pace_delay(iem, 1199) == 1);
-	assert(http_provider_pace_delay(iem, 1200) == 0);
+	assert(http_provider_pace_delay(iem, 1000) == 500);
+	assert(http_provider_pace_delay(iem, 1050) == 450);
+	assert(http_provider_pace_delay(iem, 1499) == 1);
 	assert(http_provider_pace_delay(iem, 1500) == 0);
+	assert(http_provider_pace_delay(iem, 1501) == 0);
 	assert(http_provider_pace_delay(iem, 900) == 0);
 	assert(http_provider_pace_delay(mapclick, 1005) == 0);
 
@@ -249,7 +257,7 @@ static void test_pacing(void)
 	HttpResponse hit;
 	assert(http_cache_lookup(iem, radar_url, "image/png", 11, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
-	assert(http_provider_pace_delay(iem, 1050) == 150);
+	assert(http_provider_pace_delay(iem, 1050) == 450);
 }
 
 int main(void)

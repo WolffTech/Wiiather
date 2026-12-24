@@ -13,7 +13,7 @@
 #define MAX_RESPONSE_AGE 86400
 #define DEFAULT_RETRY 60
 #define MAX_BACKOFF 900
-#define MIN_REQUEST_INTERVAL_MS 200
+#define MIN_REQUEST_INTERVAL_MS 500
 
 struct HttpProvider {
 	const char *host;
@@ -182,12 +182,12 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 {
 	if (!provider)
 		return;
-	bool server_error = response->status >= 500 && response->status < 600;
+	bool retryable = response->status == 429 || (response->status >= 500 && response->status < 600);
 	if (response->status >= 200 && response->status < 400) {
 		provider->backoff = 0;
 		provider->retry_at = 0;
 	}
-	if (response->status != 200 && response->status != 429 && !server_error)
+	if (response->status != 200 && !retryable)
 		return;
 
 	long max_age = -1, age = 0;
@@ -224,11 +224,7 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 		lifetime = expires - response->date;
 	if (response->date && age > 0 && age <= MAX_RESPONSE_AGE)
 		response->date += age;
-	if (response->status == 429) {
-		provider->retry_at = now + retry_delay(retry, response->date);
-		return;
-	}
-	if (server_error) {
+	if (retryable) {
 		http_provider_failure(provider, now);
 		uint64_t retry_at = now + retry_delay(retry, response->date);
 		if (retry_at > provider->retry_at)
