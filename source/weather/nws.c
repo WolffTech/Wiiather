@@ -704,6 +704,18 @@ bool nws_get_alerts(double lat, double lon, Alerts *out, time_t *now, char *err,
 
 typedef enum { GEOMETRY_INVALID, OUTSIDE, INSIDE } Containment;
 
+static bool json_ring_point(json_t *ring, size_t index, double *x, double *y)
+{
+	json_t *point = json_array_get(ring, index);
+	json_t *jx = json_array_get(point, 0);
+	json_t *jy = json_array_get(point, 1);
+	if (!json_is_number(jx) || !json_is_number(jy))
+		return false;
+	*x = json_number_value(jx);
+	*y = json_number_value(jy);
+	return true;
+}
+
 // Whether a GeoJSON Polygon's rings, the area and then its holes, contain the point.
 static Containment polygon_contains(json_t *rings, double lon, double lat)
 {
@@ -716,21 +728,25 @@ static Containment polygon_contains(json_t *rings, double lon, double lat)
 		size_t n = json_array_size(ring);
 		if (n < 4)
 			return GEOMETRY_INVALID;
-		double (*points)[2] = malloc(n * sizeof *points);
-		if (!points)
+		double last_x, last_y;
+		if (!json_ring_point(ring, n - 1, &last_x, &last_y))
 			return GEOMETRY_INVALID;
+		double xj = last_x, yj = last_y;
+		bool inside = false;
 		for (size_t k = 0; k < n; k++) {
-			json_t *point = json_array_get(ring, k);
-			json_t *x = json_array_get(point, 0), *y = json_array_get(point, 1);
-			if (!json_is_number(x) || !json_is_number(y)) {
-				free(points);
-				return GEOMETRY_INVALID;
+			double xi, yi;
+			if (k + 1 < n) {
+				if (!json_ring_point(ring, k, &xi, &yi))
+					return GEOMETRY_INVALID;
+			} else {
+				xi = last_x;
+				yi = last_y;
 			}
-			points[k][0] = json_number_value(x);
-			points[k][1] = json_number_value(y);
+			if ((yi > lat) != (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)
+				inside = !inside;
+			xj = xi;
+			yj = yi;
 		}
-		bool inside = spc_ring_contains(points, n, lon, lat);
-		free(points);
 		if (inside != (i == 0))
 			contains = false;
 	}

@@ -13,6 +13,7 @@
 #include "startup_chime_pcm.h"
 
 #define MAX_TRACKS 64
+#define STREAM_BUF_SIZE (16 * 1024)
 
 static char folder[256];
 static char tracks[MAX_TRACKS][128];
@@ -22,6 +23,7 @@ static size_t track_count;
 static size_t order[MAX_TRACKS], next_position;
 static MusicOrder current_order;
 static FILE *playing_file;
+static char stream_buf[STREAM_BUF_SIZE];
 static int playing = -1;
 static bool enabled;
 // Set when no track would play, so music_update doesn't retry every frame.
@@ -95,6 +97,7 @@ static bool play_track(size_t track)
 	playing_file = fopen(path, "rb");
 	if (!playing_file)
 		return false;
+	setvbuf(playing_file, stream_buf, _IOFBF, sizeof stream_buf);
 	MP3Player_PlayFile(playing_file, read_file, NULL);
 	playing = (int)track;
 	return true;
