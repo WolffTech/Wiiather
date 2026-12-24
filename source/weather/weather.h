@@ -81,8 +81,22 @@ void weather_configure(const Config *config);
 // Switches to a new location, dropping the old location's data.
 void weather_set_location(const Location *location);
 
+typedef enum {
+	WEATHER_DIRTY_CURRENT = 1u << 0,
+	WEATHER_DIRTY_FORECAST = 1u << 1,
+	WEATHER_DIRTY_HOURLY = 1u << 2,
+	WEATHER_DIRTY_LATEST = 1u << 3,
+	WEATHER_DIRTY_SPC = 1u << 4,
+	WEATHER_DIRTY_TRAVEL = 1u << 5,
+	WEATHER_DIRTY_REGIONAL = 1u << 6,
+	WEATHER_DIRTY_ALERTS = 1u << 7,
+	WEATHER_DIRTY_ALMANAC = 1u << 8,
+	WEATHER_DIRTY_RADAR = 1u << 9,
+	WEATHER_DIRTY_ALL = (1u << 10) - 1,
+} WeatherDirty;
+
 // Copies the latest state. Safe to call every frame.
-void weather_snapshot(WeatherSnapshot *out);
+bool weather_snapshot_update(WeatherSnapshot *out, uint32_t *dirty);
 
 // Copies the Local Radar's images for the current location if they changed
 // since `*generation`, and updates it. They're too large to copy with every

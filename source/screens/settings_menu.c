@@ -79,9 +79,22 @@ static const char *const speed_names[SPEED_COUNT] = {
 	[SPEED_VERY_SLOW] = "Very Slow",
 };
 
-SettingsMenu settings_menu_make(void)
+// "Grand Rapids, MI", or coordinates for a location set without a ZIP.
+static void location_name(const Location *loc, char *out, size_t out_len)
 {
-	return (SettingsMenu){ .page = PAGE_MAIN };
+	if (loc->zip)
+		location_nearest_city(loc, out, out_len);
+	else
+		snprintf(out, out_len, "%.2f%c %.2f%c", fabs(loc->lat), loc->lat < 0 ? 'S' : 'N', fabs(loc->lon),
+			loc->lon < 0 ? 'W' : 'E');
+}
+
+SettingsMenu settings_menu_make(const Location *location)
+{
+	SettingsMenu m = { .page = PAGE_MAIN };
+	if (location)
+		location_name(location, m.location_label, sizeof m.location_label);
+	return m;
 }
 
 // Moves a cursor up or down with wraparound.
@@ -278,6 +291,7 @@ SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config
 		if (picked == PICKER_CHOSEN) {
 			config->location = chosen;
 			config->has_location = true;
+			location_name(&config->location, m->location_label, sizeof m->location_label);
 			result.changed |= SETTINGS_LOCATION;
 		}
 		if (picked != PICKER_OPEN)
@@ -406,16 +420,6 @@ static void row_draw(size_t index, RowLook look, const char *label, const char *
 	row_draw_at(row_center(index), look, label, value);
 }
 
-// "Grand Rapids, MI", or coordinates for a location set without a ZIP.
-static void location_name(const Location *loc, char *out, size_t out_len)
-{
-	if (loc->zip)
-		location_nearest_city(loc, out, out_len);
-	else
-		snprintf(out, out_len, "%.2f%c %.2f%c", fabs(loc->lat), loc->lat < 0 ? 'S' : 'N', fabs(loc->lon),
-			loc->lon < 0 ? 'W' : 'E');
-}
-
 static size_t enabled_tracks(const Config *config)
 {
 	size_t enabled = 0;
@@ -436,9 +440,10 @@ static void main_draw(const SettingsMenu *m, const Config *config)
 	frame_draw("Settings", NULL, "A: Select  B: Close");
 	for (size_t i = 0; i < MAIN_ROWS; i++) {
 		char value[48];
+		const char *text = value;
 		switch ((MainRow)i) {
 		case MAIN_LOCATION:
-			location_name(&config->location, value, sizeof value);
+			text = m->location_label;
 			break;
 		case MAIN_DISPLAYS: {
 			int shown = 0;
@@ -463,7 +468,7 @@ static void main_draw(const SettingsMenu *m, const Config *config)
 		case MAIN_ROWS:
 			break;
 		}
-		row_draw_at(FIRST_ROW_CENTER + i * 49, i == m->main_row ? ROW_SELECTED : ROW_PLAIN, main_labels[i], value);
+		row_draw_at(FIRST_ROW_CENTER + i * 49, i == m->main_row ? ROW_SELECTED : ROW_PLAIN, main_labels[i], text);
 	}
 }
 

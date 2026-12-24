@@ -32,7 +32,7 @@ typedef struct {
 DisplayDiagnostic displays_diagnostic(const DisplayData *data, const WeatherSnapshot *snap, const Config *config,
 	DisplayId id);
 
-void displays_prepare(const WeatherSnapshot *snap, DisplayData *out);
+void displays_prepare(const WeatherSnapshot *snap, DisplayData *out, uint32_t dirty);
 
 // Refreshes displays that depend on the date as well as the data. Call every
 // frame.

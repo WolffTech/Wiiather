@@ -26,6 +26,9 @@
 static lwp_t thread;
 static mutex_t lock;
 static WeatherSnapshot shared;
+static uint32_t shared_dirty;
+static bool expiry_checked;
+static time_t last_expiry_check;
 static WeatherProducts products;
 static time_t spc_clock_offset;
 static time_t forecast_utc, forecast_rtc;
@@ -97,6 +100,12 @@ static bool bring_up_network(void)
 }
 
 // Call with the lock held.
+static void mark_dirty(uint32_t bits)
+{
+	shared_dirty |= bits;
+	shared.generation++;
+}
+
 static void update_utc_offset(void)
 {
 	time_t utc, rtc;
@@ -104,8 +113,12 @@ static void update_utc_offset(void)
 		return;
 	// Zones are offset in multiples of 15 minutes, so rounding absorbs request
 	// latency and RTC drift.
-	shared.utc_offset = lround(difftime(rtc, utc) / 900) * 900;
-	shared.has_utc_offset = true;
+	long offset = lround(difftime(rtc, utc) / 900) * 900;
+	if (!shared.has_utc_offset || shared.utc_offset != offset) {
+		shared.utc_offset = offset;
+		shared.has_utc_offset = true;
+		shared_dirty |= WEATHER_DIRTY_HOURLY | WEATHER_DIRTY_ALMANAC | WEATHER_DIRTY_RADAR;
+	}
 }
 
 static bool radar_progress(size_t image, size_t total, void *context)
@@ -196,7 +209,7 @@ static bool refresh_current(u32 version, HomeGrid *home)
 	shared.updated = time(NULL);
 	fetch_finish(&shared.reports.current, shared.updated, NULL);
 	update_utc_offset();
-	shared.generation++;
+	mark_dirty(WEATHER_DIRTY_CURRENT);
 	LWP_MutexUnlock(lock);
 
 	return true;
@@ -242,7 +255,7 @@ static void refresh_products(const Location *loc, u32 version, Units units, Home
 		shared.has_forecast = true;
 		shared.forecast = forecast;
 		https_last_date(&forecast_utc, &forecast_rtc);
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_FORECAST);
 		LWP_MutexUnlock(lock);
 	}
 
@@ -253,7 +266,7 @@ static void refresh_products(const Location *loc, u32 version, Units units, Home
 		shared.point = home->point;
 		shared.has_hourly = true;
 		shared.hourly = hourly;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_HOURLY);
 		LWP_MutexUnlock(lock);
 	}
 
@@ -264,7 +277,7 @@ static void refresh_products(const Location *loc, u32 version, Units units, Home
 			"No nearby stations returned usable data.")) {
 		shared.has_latest_observations = true;
 		shared.latest_observations = latest;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_LATEST);
 		LWP_MutexUnlock(lock);
 	}
 
@@ -305,7 +318,7 @@ static void refresh_spc(const Location *loc, u32 version, bool location_changed)
 		if (!success && !err[0])
 			snprintf(err, sizeof err, "Invalid or expired outlook.");
 		if (before.expires != day->expires || before.risk != day->risk)
-			shared.generation++;
+			mark_dirty(WEATHER_DIRTY_SPC);
 		u64 finish = gettime();
 		u64 base = success ? start : finish;
 		time_t checked_at = now - (time_t)ticks_to_secs(finish - base);
@@ -345,10 +358,8 @@ static void refresh_alerts(const Location *loc, u32 version)
 	else if (server_utc)
 		alerts_drop_expired(&shared.alerts, server_utc + (time(NULL) - local_at_server));
 	shared.alert_fetches++;
-	// Every display re-prepares on a new generation, so skip unchanged polls,
-	// except when the viewed-alert reset is due.
 	if (memcmp(&before, &shared.alerts, sizeof before) != 0 || shared.alert_fetches % ALERTS_VIEWED_FETCHES == 1)
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_ALERTS);
 	LWP_MutexUnlock(lock);
 }
 
@@ -375,12 +386,11 @@ static void refresh_travel_city(size_t i)
 		return;
 	}
 	https_last_date(&forecast_utc, &forecast_rtc);
-	// Every display re-prepares on a new generation, so skip unchanged cities.
 	TravelForecast *t = &shared.travel;
 	if (!t->has_day[i] || memcmp(&t->days[i], &day, sizeof day) != 0) {
 		t->has_day[i] = true;
 		t->days[i] = day;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_TRAVEL);
 	}
 	LWP_MutexUnlock(lock);
 }
@@ -403,6 +413,7 @@ static size_t select_regional(const Location *loc, const NwsPoint *point, u32 ve
 	r->frame = frame;
 	r->count = count;
 	memcpy(r->sites, sites, count * sizeof sites[0]);
+	mark_dirty(WEATHER_DIRTY_REGIONAL);
 	LWP_MutexUnlock(lock);
 	return count;
 }
@@ -418,12 +429,11 @@ static void refresh_regional_observation(u32 version, size_t i)
 		LWP_MutexUnlock(lock);
 		return;
 	}
-	// Every display re-prepares on a new generation, so skip unchanged sites.
 	RegionalData *data = &shared.regional.data[i];
 	if (!data->has_observation || memcmp(&data->observation, &observation, sizeof observation) != 0) {
 		data->has_observation = true;
 		data->observation = observation;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_REGIONAL);
 	}
 	LWP_MutexUnlock(lock);
 }
@@ -443,7 +453,7 @@ static void refresh_regional_forecast(u32 version, size_t i)
 	RegionalPeriods *stored = &shared.regional.data[i].forecast;
 	if (memcmp(stored, &forecast, sizeof forecast) != 0) {
 		*stored = forecast;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_REGIONAL);
 	}
 	LWP_MutexUnlock(lock);
 }
@@ -566,6 +576,7 @@ void weather_start(const Config *config)
 		shared.location = config->location;
 		location_version = 1;
 	}
+	mark_dirty(WEATHER_DIRTY_ALL);
 	LWP_CreateThread(&thread, worker, NULL, NULL, STACK_SIZE, 48);
 }
 
@@ -595,7 +606,8 @@ void weather_set_location(const Location *location)
 	s->ca_date = ca_date;
 	s->travel = travel;
 	s->reports.travel = travel_report;
-	s->generation = generation + 1;
+	s->generation = generation;
+	mark_dirty(WEATHER_DIRTY_ALL);
 	shared_radar.count = 0;
 	radar_generation++;
 	LWP_MutexUnlock(lock);
@@ -612,38 +624,66 @@ void weather_configure(const Config *config)
 	}
 	if (shared.units != config->units) {
 		shared.units = config->units;
-		shared.generation++;
+		mark_dirty(WEATHER_DIRTY_ALL);
 	}
 	LWP_MutexUnlock(lock);
 }
 
-static bool drop_expired_forecasts(time_t now)
+static uint32_t drop_expired_forecasts(time_t now)
 {
-	bool changed = forecast_drop_expired(&shared.forecast, now);
+	uint32_t dirty = 0;
+	if (forecast_drop_expired(&shared.forecast, now))
+		dirty |= WEATHER_DIRTY_FORECAST;
 	shared.has_forecast = shared.forecast.count > 0;
 	TravelForecast *travel = &shared.travel;
 	for (size_t i = 0; i < TRAVEL_CITY_COUNT; i++) {
 		if (travel->has_day[i] && travel->days[i].end <= now) {
 			travel->has_day[i] = false;
-			changed = true;
+			dirty |= WEATHER_DIRTY_TRAVEL;
 		}
 	}
-	for (size_t i = 0; i < shared.regional.count; i++)
-		changed |= regional_drop_expired(&shared.regional.data[i].forecast, now);
-	return changed;
+	for (size_t i = 0; i < shared.regional.count; i++) {
+		if (regional_drop_expired(&shared.regional.data[i].forecast, now))
+			dirty |= WEATHER_DIRTY_REGIONAL;
+	}
+	return dirty;
 }
 
-void weather_snapshot(WeatherSnapshot *out)
+bool weather_snapshot_update(WeatherSnapshot *out, uint32_t *dirty)
 {
 	LWP_MutexLock(lock);
 	time_t rtc = time(NULL);
-	if (forecast_utc && drop_expired_forecasts(forecast_utc + (rtc - forecast_rtc)))
-		shared.generation++;
-	if (spc_drop_expired(&shared.spc_outlook, rtc - spc_clock_offset))
-		shared.generation++;
-	*out = shared;
+	if (!expiry_checked || rtc != last_expiry_check) {
+		expiry_checked = true;
+		last_expiry_check = rtc;
+		uint32_t expired = 0;
+		if (forecast_utc)
+			expired |= drop_expired_forecasts(forecast_utc + (rtc - forecast_rtc));
+		if (spc_drop_expired(&shared.spc_outlook, rtc - spc_clock_offset))
+			expired |= WEATHER_DIRTY_SPC;
+		if (expired)
+			mark_dirty(expired);
+	}
+	bool changed = shared.generation != out->generation;
+	if (changed) {
+		uint32_t mask = out->generation == 0 ? WEATHER_DIRTY_ALL : shared_dirty;
+		*out = shared;
+		shared_dirty = 0;
+		if (dirty)
+			*dirty = mask;
+	} else {
+		out->reports = shared.reports;
+		out->hidden_displays = shared.hidden_displays;
+		out->status = shared.status;
+		memcpy(out->message, shared.message, sizeof out->message);
+		out->updated = shared.updated;
+		out->ca_date = shared.ca_date;
+		if (dirty)
+			*dirty = 0;
+	}
 	out->reports.radar_stale = out->has_utc_offset && radar_stale(&shared_radar, rtc - out->utc_offset);
 	LWP_MutexUnlock(lock);
+	return changed;
 }
 
 bool weather_radar(u32 *generation, RadarImages *out)

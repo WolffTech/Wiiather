@@ -30,6 +30,7 @@ typedef struct {
 	size_t track_row, track_scroll; // track_scroll is the first track shown
 	size_t general_row;
 	bool reset_selected;
+	char location_label[48];
 	LocationPicker picker; // while on PAGE_LOCATION
 } SettingsMenu;
 
@@ -47,7 +48,7 @@ typedef struct {
 	bool closed;
 } SettingsResult;
 
-SettingsMenu settings_menu_make(void);
+SettingsMenu settings_menu_make(const Location *location);
 
 // Applies this frame's button presses to the menu and `config`.
 SettingsResult settings_menu_update(SettingsMenu *m, u32 pressed, Config *config);
