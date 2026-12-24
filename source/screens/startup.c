@@ -8,18 +8,25 @@
 #include "startup_sky_png.h"
 #include "util/startup_timing.h"
 
-static GRRLIB_texImg *sky, *badge;
+static GRRLIB_texImg *sky, *badge, *wipe_bg;
 
 void startup_init(void)
 {
 	sky = GRRLIB_LoadTexturePNG(startup_sky_png);
 	badge = GRRLIB_LoadTexturePNG(startup_badge_png);
+	wipe_bg = GRRLIB_LoadTexturePNG(image_assets[IMG_BACKGROUND_1].png);
+	if (wipe_bg && !wipe_bg->data) {
+		GRRLIB_FreeTexture(wipe_bg);
+		wipe_bg = NULL;
+	}
 }
 
 void startup_free(void)
 {
 	GRRLIB_FreeTexture(sky);
 	GRRLIB_FreeTexture(badge);
+	GRRLIB_FreeTexture(wipe_bg);
+	wipe_bg = NULL;
 }
 
 static void stripe(f32 left, f32 right, f32 top, f32 height, f32 slant, u32 color)
@@ -60,25 +67,58 @@ static void opening_draw(u32 ms)
 	caption(FONT_STAR4000_20, RGBA_WHITE, startup_ease(ms, 1450, 1900), 390, "by wolff.tech");
 }
 
+static void draw_wipe_quad(GRRLIB_texImg *tex, const f32 x[4], const f32 y[4])
+{
+	GXTexObj tex_obj;
+	GX_InitTexObj(&tex_obj, tex->data, tex->w, tex->h, tex->format, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	if (!GRRLIB_GetAntiAliasing())
+		GX_InitTexObjLOD(&tex_obj, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, 0, 0, 0);
+	GX_LoadTexObj(&tex_obj, GX_TEXMAP0);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+
+	f32 inv_w = 1.0f / tex->w;
+	f32 inv_h = 1.0f / tex->h;
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	for (int i = 0; i < 4; i++) {
+		GX_Position3f32(x[i], y[i], 0.0f);
+		GX_Color1u32(RGBA_WHITE);
+		GX_TexCoord2f32(x[i] * inv_w, y[i] * inv_h);
+	}
+	GX_End();
+
+	GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc(GX_VA_TEX0, GX_NONE);
+}
+
 static void wipe_draw(f32 progress)
 {
 	const f32 slant = 220;
-	const int strip_height = 8;
 	f32 edge = (SCREEN_WIDTH + slant) * progress;
-	int top = 0;
-	if (edge > SCREEN_WIDTH) {
-		top = (int)((edge - SCREEN_WIDTH) * SCREEN_HEIGHT / slant);
-		gfx_clip(0, 0, SCREEN_WIDTH, top + 1);
-		gfx_image(IMG_BACKGROUND_1, 0, 0);
+	if (edge > 0 && wipe_bg) {
+		f32 qx[4], qy[4];
+		if (edge <= slant) {
+			f32 y_hit = edge * SCREEN_HEIGHT / slant;
+			qx[0] = 0;
+			qy[0] = 0;
+			qx[1] = edge;
+			qy[1] = 0;
+			qx[2] = 0;
+			qy[2] = y_hit;
+			qx[3] = 0;
+			qy[3] = y_hit;
+		} else {
+			qx[0] = 0;
+			qy[0] = 0;
+			qx[1] = edge;
+			qy[1] = 0;
+			qx[2] = edge - slant;
+			qy[2] = SCREEN_HEIGHT;
+			qx[3] = 0;
+			qy[3] = SCREEN_HEIGHT;
+		}
+		draw_wipe_quad(wipe_bg, qx, qy);
 	}
-	for (int y = top; y < SCREEN_HEIGHT; y += strip_height) {
-		f32 width = edge - slant * (y + strip_height / 2) / SCREEN_HEIGHT;
-		if (width < 1)
-			break;
-		gfx_clip(0, y, width, strip_height + 1);
-		gfx_image(IMG_BACKGROUND_1, 0, 0);
-	}
-	gfx_clip_reset();
 	stripe(edge - 4, edge + 4, 0, SCREEN_HEIGHT, slant, 0xFFBC52FF);
 }
 
@@ -86,6 +126,8 @@ static void notice_draw(f32 progress)
 {
 	if (progress < 1)
 		wipe_draw(progress);
+	else if (wipe_bg)
+		GRRLIB_DrawImg(0, 0, wipe_bg, 0, 1, 1, RGBA_WHITE);
 	else
 		gfx_image(IMG_BACKGROUND_1, 0, 0);
 	if (progress <= 0.76f)

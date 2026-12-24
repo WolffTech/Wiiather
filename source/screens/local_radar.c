@@ -31,6 +31,10 @@ static const u32 scale_colors[SCALE_BOXES] = { 0x31D216FF, 0x1C8A12FF, 0x145A0FF
 	0xBE4813FF, 0xAB0E0EFF, 0xAB0E0EFF };
 
 static GRRLIB_texImg *textures[RADAR_IMAGES];
+static time_t texture_times[RADAR_IMAGES];
+static bool texture_valid[RADAR_IMAGES];
+static double cached_lat, cached_lon;
+static bool cached_location_valid;
 
 void radar_view_prepare(const WeatherSnapshot *snap, RadarView *out)
 {
@@ -38,6 +42,13 @@ void radar_view_prepare(const WeatherSnapshot *snap, RadarView *out)
 	out->has_utc_offset = snap->has_utc_offset;
 	out->utc_offset = snap->utc_offset;
 	radar_map_origin(snap->location.lat, snap->location.lon, &out->map_x, &out->map_y);
+	if (!cached_location_valid || cached_lat != snap->location.lat || cached_lon != snap->location.lon) {
+		cached_lat = snap->location.lat;
+		cached_lon = snap->location.lon;
+		cached_location_valid = true;
+		for (size_t i = 0; i < RADAR_IMAGES; i++)
+			texture_valid[i] = false;
+	}
 }
 
 void radar_view_update(const WeatherSnapshot *snap, RadarView *view)
@@ -50,23 +61,58 @@ void radar_view_update(const WeatherSnapshot *snap, RadarView *view)
 	static RadarImages images; // too large for the stack
 	if (!weather_radar(&view->generation, &images))
 		return;
+
+	bool old_allocated[RADAR_IMAGES];
+	time_t new_times[RADAR_IMAGES];
+	int slot_from[RADAR_IMAGES];
+	bool needs_upload[RADAR_IMAGES];
+	for (size_t i = 0; i < RADAR_IMAGES; i++)
+		old_allocated[i] = textures[i] != NULL;
+	for (size_t i = 0; i < images.count; i++)
+		new_times[i] = images.images[i].time;
+	gfx_plan_slot_reuse(old_allocated, texture_valid, texture_times, RADAR_IMAGES, new_times, images.count,
+		slot_from, needs_upload);
+
+	GRRLIB_texImg *next_textures[RADAR_IMAGES] = { 0 };
+	time_t next_times[RADAR_IMAGES] = { 0 };
+	bool next_valid[RADAR_IMAGES] = { 0 };
+	for (size_t i = 0; i < RADAR_IMAGES; i++) {
+		if (slot_from[i] >= 0) {
+			next_textures[i] = textures[slot_from[i]];
+			if (i < images.count && !needs_upload[i]) {
+				next_times[i] = texture_times[slot_from[i]];
+				next_valid[i] = true;
+			}
+		}
+	}
+
 	view->count = 0;
 	for (size_t i = 0; i < images.count; i++) {
-		if (!textures[i]) {
-			textures[i] = GRRLIB_CreateEmptyTexture(RADAR_WIDTH, TEXTURE_HEIGHT);
-			if (!textures[i])
-				return;
+		if (!next_textures[i]) {
+			next_textures[i] = GRRLIB_CreateEmptyTexture(RADAR_WIDTH, TEXTURE_HEIGHT);
+			if (!next_textures[i] || !next_textures[i]->data) {
+				GRRLIB_FreeTexture(next_textures[i]);
+				next_textures[i] = NULL;
+				break;
+			}
 			// A zero handle, so DrawPart scales about the image's middle.
-			GRRLIB_SetHandle(textures[i], RADAR_WIDTH / 2, TEXTURE_HEIGHT / 2);
+			GRRLIB_SetHandle(next_textures[i], RADAR_WIDTH / 2, TEXTURE_HEIGHT / 2);
 		}
-		const RadarImage *image = &images.images[i];
-		for (int y = 0; y < RADAR_HEIGHT; y++) {
-			for (int x = 0; x < RADAR_WIDTH; x++)
-				GRRLIB_SetPixelTotexImg(x, y, textures[i], image->colors[image->pixels[y][x]]);
+		if (needs_upload[i]) {
+			const RadarImage *image = &images.images[i];
+			gfx_swizzle_indexed_rgba8(next_textures[i]->data, &image->pixels[0][0], image->colors,
+				RADAR_WIDTH, RADAR_HEIGHT, RADAR_WIDTH);
+			GRRLIB_FlushTex(next_textures[i]);
+			next_times[i] = image->time;
+			next_valid[i] = true;
 		}
-		GRRLIB_FlushTex(textures[i]);
-		view->times[i] = image->time;
+		view->times[i] = images.images[i].time;
 		view->count = i + 1;
+	}
+	for (size_t i = 0; i < RADAR_IMAGES; i++) {
+		textures[i] = next_textures[i];
+		texture_times[i] = next_times[i];
+		texture_valid[i] = next_valid[i];
 	}
 }
 

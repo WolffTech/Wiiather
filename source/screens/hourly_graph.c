@@ -34,6 +34,43 @@
 static const TextStyle label_style = { FONT_STAR4000_SMALL_32, RGBA_YELLOW, true, false, 0 };
 static const TextStyle legend_style = { FONT_STAR4000_SMALL_28, RGBA_WHITE, true, false, 0 };
 
+typedef struct {
+	f32 x, y;
+} GraphPoint;
+
+typedef struct {
+	GraphPoint segs[HOURLY_GRAPH_HOURS - 1][4];
+	size_t seg_count;
+	GraphPoint joins[HOURLY_GRAPH_HOURS - 2];
+	size_t join_count;
+	f32 join_radius;
+	u32 color;
+} SeriesPass;
+
+typedef struct {
+	SeriesPass passes[2];
+} CachedSeries;
+
+typedef struct {
+	bool valid;
+	const HourlyGraphView *view;
+	size_t series_count;
+	CachedSeries series[4];
+} GraphGeometryCache;
+
+static GraphGeometryCache graph_cache;
+
+static const GraphPoint unit_octagon[8] = {
+	{ 1.0f, 0.0f },
+	{ 0.70710678f, 0.70710678f },
+	{ 0.0f, 1.0f },
+	{ -0.70710678f, 0.70710678f },
+	{ -1.0f, 0.0f },
+	{ -0.70710678f, -0.70710678f },
+	{ 0.0f, -1.0f },
+	{ 0.70710678f, -0.70710678f },
+};
+
 static long rtc_hour(void)
 {
 	return (long)(time(NULL) / 3600);
@@ -41,6 +78,7 @@ static long rtc_hour(void)
 
 void hourly_graph_view_prepare(const WeatherSnapshot *snap, HourlyGraphView *out)
 {
+	graph_cache.valid = false;
 	out->rtc_hour = rtc_hour();
 	// Labels are in local time, which needs the RTC's offset from UTC.
 	out->ready = snap->has_hourly && snap->has_utc_offset &&
@@ -53,24 +91,15 @@ bool hourly_graph_view_outdated(const HourlyGraphView *view)
 	return view->rtc_hour != rtc_hour();
 }
 
-// A canvas stroke segment with butt caps.
-static void segment(f32 x0, f32 y0, f32 x1, f32 y1, f32 width, u32 color)
-{
-	f32 dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
-	if (len == 0)
-		return;
-	f32 nx = -dy / len * width / 2, ny = dx / len * width / 2;
-	guVector v[4] = { { x0 + nx, y0 + ny, 0 }, { x1 + nx, y1 + ny, 0 }, { x1 - nx, y1 - ny, 0 },
-		{ x0 - nx, y0 - ny, 0 } };
-	u32 colors[4] = { color, color, color, color };
-	GRRLIB_NGoneFilled(v, colors, 4);
-}
-
 // ws4kp's drawPath(): a black shadow, whose points after the first drop 2px,
 // then the colored line. Missing values break the line. Round joins stand in
 // for the canvas's miter joins, which differ only at sharp corners.
-static void draw_series(const Measure *values, size_t count, double min, double max, u32 color)
+static void build_series(const Measure *values, size_t count, double min, double max, u32 color, CachedSeries *out)
 {
+	out->passes[0].seg_count = 0;
+	out->passes[0].join_count = 0;
+	out->passes[1].seg_count = 0;
+	out->passes[1].join_count = 0;
 	if (count < 2 || max <= min)
 		return;
 	f32 x[HOURLY_GRAPH_HOURS], y[HOURLY_GRAPH_HOURS];
@@ -82,15 +111,86 @@ static void draw_series(const Measure *values, size_t count, double min, double 
 	for (int pass = 0; pass < 2; pass++) {
 		bool shadow = pass == 0;
 		f32 width = shadow ? SHADOW_WIDTH : LINE_WIDTH;
-		u32 stroke = shadow ? RGBA_BLACK : color;
+		SeriesPass *dst = &out->passes[pass];
+		dst->join_radius = width / 2;
+		dst->color = shadow ? RGBA_BLACK : color;
 		for (size_t i = 1; i < count; i++) {
 			if (!values[i - 1].valid || !values[i].valid)
 				continue;
 			f32 drop0 = shadow && i > 1 ? SHADOW_DROP : 0, drop1 = shadow ? SHADOW_DROP : 0;
-			segment(x[i - 1], y[i - 1] + drop0, x[i], y[i] + drop1, width, stroke);
+			f32 x0 = x[i - 1], y0 = y[i - 1] + drop0;
+			f32 x1 = x[i], y1 = y[i] + drop1;
+			f32 dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+			if (len > 0) {
+				f32 nx = -dy / len * width / 2, ny = dx / len * width / 2;
+				GraphPoint *q = dst->segs[dst->seg_count++];
+				q[0] = (GraphPoint){ x0 + nx, y0 + ny };
+				q[1] = (GraphPoint){ x1 + nx, y1 + ny };
+				q[2] = (GraphPoint){ x1 - nx, y1 - ny };
+				q[3] = (GraphPoint){ x0 - nx, y0 - ny };
+			}
 			if (i + 1 < count && values[i + 1].valid)
-				GRRLIB_Circle(x[i], y[i] + drop1, width / 2, stroke, true);
+				dst->joins[dst->join_count++] = (GraphPoint){ x1, y1 };
 		}
+	}
+}
+
+static void ensure_graph_cache(const HourlyGraphView *view)
+{
+	if (graph_cache.valid && graph_cache.view == view)
+		return;
+	const HourlyGraph *g = &view->graph;
+	size_t n = 0;
+	build_series(g->sky_cover, g->count, 0, 100, RGBA_LIGHT_GREY, &graph_cache.series[n++]);
+	build_series(g->probability_of_precipitation, g->count, 0, 100, RGBA_AQUA, &graph_cache.series[n++]);
+	if (g->has_temperature_axis) {
+		build_series(g->dewpoint, g->count, g->temperature_min, g->temperature_max, RGBA_GREEN,
+			&graph_cache.series[n++]);
+		build_series(g->temperature, g->count, g->temperature_min, g->temperature_max, RGBA_RED,
+			&graph_cache.series[n++]);
+	}
+	graph_cache.series_count = n;
+	graph_cache.view = view;
+	graph_cache.valid = true;
+}
+
+static void draw_cached_series(const CachedSeries *series)
+{
+	for (int pass = 0; pass < 2; pass++) {
+		const SeriesPass *p = &series->passes[pass];
+		size_t quad_count = p->seg_count + p->join_count * 3;
+		if (!quad_count)
+			continue;
+		u32 color = p->color;
+		f32 r = p->join_radius;
+		GraphPoint ring[8];
+		for (int k = 0; k < 8; k++) {
+			ring[k].x = unit_octagon[k].x * r;
+			ring[k].y = unit_octagon[k].y * r;
+		}
+		GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)(quad_count * 4));
+		for (size_t i = 0; i < p->seg_count; i++) {
+			for (int k = 0; k < 4; k++) {
+				GX_Position3f32(p->segs[i][k].x, p->segs[i][k].y, 0.0f);
+				GX_Color1u32(color);
+			}
+		}
+		static const int oct_quads[3][4] = {
+			{ 0, 1, 2, 3 },
+			{ 0, 3, 4, 5 },
+			{ 0, 5, 6, 7 },
+		};
+		for (size_t i = 0; i < p->join_count; i++) {
+			f32 cx = p->joins[i].x, cy = p->joins[i].y;
+			for (int q = 0; q < 3; q++) {
+				for (int k = 0; k < 4; k++) {
+					int idx = oct_quads[q][k];
+					GX_Position3f32(cx + ring[idx].x, cy + ring[idx].y, 0.0f);
+					GX_Color1u32(color);
+				}
+			}
+		}
+		GX_End();
 	}
 }
 
@@ -145,13 +245,10 @@ void hourly_graph_view_draw(const HourlyGraphView *view)
 	draw_legend(g->units);
 
 	// Last drawn is on top, as in ws4kp.
+	ensure_graph_cache(view);
 	gfx_clip(CHART_LEFT, MAIN_TOP, CHART_WIDTH, CHART_HEIGHT);
-	draw_series(g->sky_cover, g->count, 0, 100, RGBA_LIGHT_GREY);
-	draw_series(g->probability_of_precipitation, g->count, 0, 100, RGBA_AQUA);
-	if (g->has_temperature_axis) {
-		draw_series(g->dewpoint, g->count, g->temperature_min, g->temperature_max, RGBA_GREEN);
-		draw_series(g->temperature, g->count, g->temperature_min, g->temperature_max, RGBA_RED);
-	}
+	for (size_t i = 0; i < graph_cache.series_count; i++)
+		draw_cached_series(&graph_cache.series[i]);
 
 	// The main area hides what its labels' negative margins push above it.
 	gfx_clip(0, MAIN_TOP, SCREEN_WIDTH, MAIN_HEIGHT);
