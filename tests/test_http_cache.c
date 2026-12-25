@@ -251,6 +251,10 @@ static void test_pacing(void)
 	http_provider_note_request(mapclick, 1005);
 	assert(http_provider_pace_delay(mapclick, 1504) == 1);
 	assert(http_provider_pace_delay(mapclick, 1505) == 0);
+	HttpProvider *spc = http_provider("www.spc.noaa.gov", true);
+	http_provider_note_request(spc, 1000);
+	assert(http_provider_pace_delay(spc, 10999) == 1);
+	assert(http_provider_pace_delay(spc, 11000) == 0);
 
 	const char *radar_url = "https://mesonet.agron.iastate.edu/cache/tile.png";
 	char body[] = "png";

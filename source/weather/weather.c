@@ -283,6 +283,8 @@ static void refresh_spc(const Location *loc, u32 version, bool location_changed)
 		u64 start = gettime();
 		if (start < next[i])
 			continue;
+		if (https_host_pacing("www.spc.noaa.gov"))
+			break;
 		FetchReport *report = &shared.reports.spc[i];
 		fetch_begin(report, time(NULL), 0);
 		LWP_MutexUnlock(lock);

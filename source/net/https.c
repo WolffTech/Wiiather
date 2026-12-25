@@ -866,6 +866,11 @@ bool https_host_cooling_down(const char *host)
 	return http_provider_cooling_down(http_provider(host, true), ticks_to_secs(gettime()));
 }
 
+bool https_host_pacing(const char *host)
+{
+	return http_provider_pace_delay(http_provider(host, true), ticks_to_millisecs(gettime())) > 0;
+}
+
 bool https_get_unverified(const char *url, const char *accept, HttpResponse *out, char *err, size_t err_len)
 {
 	return get(url, accept, false, out, err, err_len);

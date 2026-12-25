@@ -24,6 +24,7 @@ bool https_get_unverified(const char *url, const char *accept, HttpResponse *out
 void http_response_free(HttpResponse *res);
 
 bool https_host_cooling_down(const char *host);
+bool https_host_pacing(const char *host);
 
 // Replaces the trusted CA certificates. Keeps the current ones on failure.
 bool https_set_ca(const void *pem, size_t len, char *err, size_t err_len);

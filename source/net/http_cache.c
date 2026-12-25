@@ -31,7 +31,7 @@ HttpProvider *http_provider(const char *host, bool verified)
 	static HttpProvider providers[] = {
 		{ .hosts = { "api.weather.gov" }, .interval_ms = 500 },
 		{ .hosts = { "forecast.weather.gov" }, .interval_ms = 500 },
-		{ .hosts = { "www.spc.noaa.gov" }, .interval_ms = 500, .skip_cache = true },
+		{ .hosts = { "www.spc.noaa.gov" }, .interval_ms = 10000, .skip_cache = true },
 		{ .hosts = { "mesonet.agron.iastate.edu", "iem.weather.im" }, .interval_ms = 2000,
 			.date_includes_age = true },
 	};
