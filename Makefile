@@ -109,12 +109,13 @@ validate-grids:
 	python3 tools/validate_grids.py "$(WS4KP)"
 
 $(BUILD)/host/test_diagnostics: source/screens/diagnostics.c
+$(BUILD)/host/test_format: source/weather/format.c source/weather/stations.c
 $(BUILD)/host/test_home: source/weather/home.c
 $(BUILD)/host/test_startup: source/util/startup_timing.c
 
 $(BUILD)/host/%: tests/%.c $(TEST_LIB) $(wildcard source/*.h source/net/*.h source/weather/*.h source/util/*.h)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -iquote source -iquote source/gen -o $@ $(filter %.c,$^) -lm
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -Werror -iquote source -iquote source/gen -Itests/include -o $@ $(filter %.c,$^) -lm
 
 #---------------------------------------------------------------------------------
 run: $(BUILD)

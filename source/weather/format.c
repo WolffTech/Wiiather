@@ -120,10 +120,14 @@ static void format_scroll(const Observation *obs, Units units, int ceiling, cons
 
 	snprintf(line[n++], sizeof line[0], "Barometric Pressure: %s", out->pressure[0] ? out->pressure : "-");
 
-	int speed = obs->wind_speed.valid ? units_speed(obs->wind_speed.value, units) : 0;
-	len = speed > 0 ? snprintf(line[n], sizeof line[0], "Wind: %s %d %s", direction_to_nsew(obs->wind_direction), speed,
-				  units_speed_name(units))
-			: snprintf(line[n], sizeof line[0], "Wind: Calm");
+	int speed = units_speed(obs->wind_speed.value, units);
+	if (!obs->wind_speed.valid)
+		len = snprintf(line[n], sizeof line[0], "Wind: -");
+	else if (speed > 0)
+		len = snprintf(line[n], sizeof line[0], "Wind: %s %d %s", direction_to_nsew(obs->wind_direction), speed,
+			units_speed_name(units));
+	else
+		len = snprintf(line[n], sizeof line[0], "Wind: Calm");
 	int gust = obs->wind_gust.valid ? units_speed(obs->wind_gust.value, units) : 0;
 	if (gust > 0)
 		snprintf(line[n] + len, sizeof line[0] - len, " Gusts to %d", gust);
