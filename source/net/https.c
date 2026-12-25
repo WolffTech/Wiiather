@@ -26,6 +26,7 @@
 
 #define USER_AGENT "Wiiather/" WIIATHER_VERSION " (https://github.com/WolffTech/Wiiather; nick@wolff.tech)"
 #define IO_TIMEOUT_MS 15000
+#define CONNECT_POLL_US 10000
 #define MAX_RESPONSE (4 * 1024 * 1024)
 #define MAX_REDIRECTS 3
 #define DNS_CACHE_SIZE 8
@@ -355,6 +356,24 @@ static void dns_cache_evict(const char *host)
 	}
 }
 
+static s32 connect_with_timeout(s32 sock, struct sockaddr_in *addr, uint32_t timeout_ms)
+{
+	int nonblocking = 1;
+	s32 ret = net_ioctl(sock, FIONBIO, &nonblocking);
+	if (ret < 0)
+		return ret;
+	u64 deadline = gettime() + millisecs_to_ticks(timeout_ms);
+	while ((ret = net_connect(sock, (struct sockaddr *)addr, sizeof *addr)) == -EINPROGRESS || ret == -EALREADY) {
+		if (gettime() >= deadline)
+			return -ETIMEDOUT;
+		usleep(CONNECT_POLL_US);
+	}
+	if (ret < 0 && ret != -EISCONN)
+		return ret;
+	nonblocking = 0;
+	return net_ioctl(sock, FIONBIO, &nonblocking);
+}
+
 static s32 tcp_connect_ip(const uint8_t ip[4], unsigned short port, const char *host, char *err, size_t err_len)
 {
 	s32 sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
@@ -366,7 +385,7 @@ static s32 tcp_connect_ip(const uint8_t ip[4], unsigned short port, const char *
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(port);
 	memcpy(&addr.sin_addr, ip, 4);
-	s32 ret = net_connect(sock, (struct sockaddr *)&addr, sizeof addr);
+	s32 ret = connect_with_timeout(sock, &addr, IO_TIMEOUT_MS);
 	if (ret < 0) {
 		net_close(sock);
 		set_err(err, err_len, "connect to %s failed (%d)", host, ret);
