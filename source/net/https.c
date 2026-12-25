@@ -276,11 +276,25 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len)
 	return ret;
 }
 
+static s32 poll_readable(s32 sock, uint32_t timeout_ms)
+{
+	struct pollsd pfd = { .socket = sock, .events = POLLIN };
+	if (!timeout_ms)
+		return net_poll(&pfd, 1, -1);
+	u64 now = gettime();
+	u64 deadline = now + millisecs_to_ticks(timeout_ms);
+	s32 ready = 0;
+	while (ready == 0 && now < deadline) {
+		ready = net_poll(&pfd, 1, (s32)ticks_to_millisecs(deadline - now));
+		now = gettime();
+	}
+	return ready;
+}
+
 static int bio_recv_timeout(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms)
 {
 	s32 sock = *(s32 *)ctx;
-	struct pollsd pfd = { .socket = sock, .events = POLLIN };
-	s32 ready = net_poll(&pfd, 1, timeout_ms ? (s32)timeout_ms : -1);
+	s32 ready = poll_readable(sock, timeout_ms);
 	if (ready == 0)
 		return MBEDTLS_ERR_SSL_TIMEOUT;
 	if (ready < 0)
