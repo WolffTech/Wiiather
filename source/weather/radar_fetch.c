@@ -6,40 +6,8 @@
 
 #include "net/https.h"
 
-#define ARCHIVE "https://mesonet.agron.iastate.edu/archive/data"
-// ws4kp also reads the previous day's listing this soon after midnight, when
-// the newest images may still be filed under it.
-#define PREVIOUS_DAY_SECONDS (RADAR_IMAGES * RADAR_INTERVAL_SECONDS)
 // The composite is 6000 pixels wide.
 #define MAX_SOURCE_WIDTH 8192
-
-static bool get(const char *url, const char *accept, HttpResponse *res, RadarRequest *request)
-{
-	if (!https_get(url, accept, res, request->error, sizeof request->error))
-		return false;
-	if (res->status == 200)
-		return true;
-	snprintf(request->error, sizeof request->error, "HTTP %d from radar archive", res->status);
-	http_response_free(res);
-	return false;
-}
-
-// Adds the day's images to `times`. Returns how many the day has, 0 if its
-// listing failed to load.
-static size_t add_day(RadarTimes *times, time_t day, RadarRequest *request)
-{
-	struct tm tm;
-	gmtime_r(&day, &tm);
-	char url[128];
-	snprintf(url, sizeof url, ARCHIVE "/%04d/%02d/%02d/GIS/uscomp/?F=0&P=n0r*.png", tm.tm_year + 1900,
-		tm.tm_mon + 1, tm.tm_mday);
-	HttpResponse res;
-	if (!get(url, "text/html", &res, request))
-		return 0;
-	size_t found = radar_add_listing(times, res.body);
-	http_response_free(&res);
-	return found;
-}
 
 typedef struct {
 	const unsigned char *data;
@@ -111,54 +79,56 @@ static bool decode(const HttpResponse *res, double lat, double lon, RadarImage *
 	return ok;
 }
 
-static bool get_image(double lat, double lon, time_t time, RadarImage *out, RadarRequest *request)
+typedef enum { IMAGE_OK, IMAGE_UNAVAILABLE, IMAGE_FAILED } ImageResult;
+
+static ImageResult get_image(double lat, double lon, time_t time, RadarImage *out, char *error, size_t error_len)
 {
-	struct tm tm;
-	gmtime_r(&time, &tm);
-	char url[128];
-	snprintf(url, sizeof url, ARCHIVE "/%04d/%02d/%02d/GIS/uscomp/n0r_%04d%02d%02d%02d%02d.png", tm.tm_year + 1900,
-		tm.tm_mon + 1, tm.tm_mday, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+	char url[RADAR_URL_SIZE];
+	radar_url(time, url);
 	HttpResponse res;
-	if (!get(url, "image/png", &res, request))
-		return false;
-	bool ok = decode(&res, lat, lon, out);
+	if (!https_get(url, "image/png", &res, error, error_len))
+		return IMAGE_FAILED;
+	ImageResult result = IMAGE_OK;
+	if (res.status != 200) {
+		snprintf(error, error_len, "HTTP %d from radar archive", res.status);
+		result = res.status == 404 ? IMAGE_UNAVAILABLE : IMAGE_FAILED;
+	} else if (!decode(&res, lat, lon, out)) {
+		snprintf(error, error_len, "Could not decode radar PNG.");
+		result = IMAGE_UNAVAILABLE;
+	}
 	http_response_free(&res);
-	if (!ok)
-		snprintf(request->error, sizeof request->error, "Could not decode radar PNG.");
 	out->time = time;
-	return ok;
+	return result;
 }
 
 bool radar_fetch(double lat, double lon, time_t now, RadarImages *images, RadarRequest *request)
 {
-	RadarTimes times = { 0 };
-	time_t today = now - now % 86400;
-	if (add_day(&times, today, request) < RADAR_IMAGES || now - today < PREVIOUS_DAY_SECONDS)
-		add_day(&times, today - 86400, request);
-	if (times.count == 0) {
-		if (!request->error[0])
-			snprintf(request->error, sizeof request->error, "No images in radar listings.");
-		return false;
-	}
-
-	RadarTimes missing = radar_missing(&times, images);
 	static RadarImage image;
-	for (size_t i = 0; i < missing.count; i++) {
-		if (!request->progress(i + 1, missing.count, request->context))
+	time_t newest = radar_newest(images, now);
+	size_t position = 1;
+	for (;;) {
+		RadarTimes missing = radar_missing(images, newest);
+		if (!missing.count)
+			return true;
+		if (!request->progress(position, position - 1 + missing.count, request->context))
 			return false;
-		time_t t = missing.times[missing.count - 1 - i];
-		RadarRequest attempt = { 0 };
-		if (!get_image(lat, lon, t, &image, &attempt)) {
-			if (!request->failed_image) {
-				request->failed_image = i + 1;
-				snprintf(request->error, sizeof request->error, "%s", attempt.error);
-			}
-			if (https_host_cooling_down("mesonet.agron.iastate.edu"))
-				break;
+		time_t t = missing.times[missing.count - 1];
+		char error[sizeof request->error] = "";
+		ImageResult result = get_image(lat, lon, t, &image, error, sizeof error);
+		if (result == IMAGE_OK) {
+			radar_store(images, &image);
+			request->publish(images, request->context);
+			position++;
 			continue;
 		}
-		radar_store(images, &image);
-		request->publish(images, request->context);
+		if (result == IMAGE_UNAVAILABLE) {
+			if (t != newest)
+				return true;
+			if (radar_skip_newest(&newest, now))
+				continue;
+		}
+		request->failed_image = position;
+		snprintf(request->error, sizeof request->error, "%s", error);
+		return result == IMAGE_UNAVAILABLE;
 	}
-	return !request->failed_image && !request->error[0];
 }

@@ -156,9 +156,9 @@ static void refresh_radar(const Location *loc, u32 version)
 	}
 	time_t utc, rtc;
 	RadarRequest request = { .progress = radar_progress, .publish = publish_radar, .context = &version };
-	bool ok = false;
+	bool completed = false;
 	if (https_last_date(&utc, &rtc))
-		ok = radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &cache, &request);
+		completed = radar_fetch(loc->lat, loc->lon, utc + (time(NULL) - rtc), &cache, &request);
 	else
 		snprintf(request.error, sizeof request.error, "No server time for radar.");
 	publish_radar(&cache, &version);
@@ -166,6 +166,7 @@ static void refresh_radar(const Location *loc, u32 version)
 		return;
 	time_t now = time(NULL);
 	FetchReport *report = &shared.reports.radar;
+	bool ok = completed && !request.error[0];
 	if (ok && cache.count && shared_radar.count &&
 		cache.images[cache.count - 1].time > shared_radar.images[shared_radar.count - 1].time) {
 		ok = false;
@@ -174,7 +175,7 @@ static void refresh_radar(const Location *loc, u32 version)
 	fetch_finish(report, now, ok ? NULL : request.error);
 	if (!ok)
 		shared.reports.radar_image = request.failed_image;
-	unsigned delay = ok && shared_radar.count == RADAR_IMAGES ? REFRESH_SECONDS : RETRY_SECONDS;
+	unsigned delay = completed ? REFRESH_SECONDS : RETRY_SECONDS;
 	products.radar.next = ticks_to_secs(gettime()) + delay;
 	report->next = now + delay;
 	LWP_MutexUnlock(lock);
