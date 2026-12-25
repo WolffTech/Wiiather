@@ -296,6 +296,8 @@ static void refresh_spc(const Location *loc, u32 version, bool location_changed)
 		u64 start = gettime();
 		if (start < next[i])
 			continue;
+		if (https_host_pacing("www.spc.noaa.gov"))
+			break;
 		FetchReport *report = &shared.reports.spc[i];
 		fetch_begin(report, time(NULL), 0);
 		LWP_MutexUnlock(lock);
@@ -524,9 +526,9 @@ static void *worker(void *arg)
 		bool refresh = gettime() >= next_refresh;
 		if (refresh)
 			ready = refresh_current(version, &home);
-		refresh_spc(&loc, version, location_changed);
 		if (ready)
 			refresh_products(&loc, version, units, &home, refresh);
+		refresh_spc(&loc, version, location_changed);
 		if (refresh) {
 			unsigned delay = ready ? REFRESH_SECONDS : RETRY_SECONDS;
 			next_refresh = gettime() + secs_to_ticks(delay);

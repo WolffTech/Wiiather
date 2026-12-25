@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
+#include <zlib.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -26,10 +28,33 @@
 #define IO_TIMEOUT_MS 15000
 #define MAX_RESPONSE (4 * 1024 * 1024)
 #define MAX_REDIRECTS 3
+#define DNS_CACHE_SIZE 8
+#define DNS_CACHE_TTL_SECS 300
+#define TLS_SESSION_SLOTS 8
+
+typedef struct {
+	char host[128];
+	uint8_t ip[4];
+	uint64_t expires;
+	bool valid;
+} DnsEntry;
+
+typedef struct {
+	char host[128];
+	unsigned short port;
+	uint64_t used_at;
+	bool active;
+	mbedtls_ssl_session session;
+} TlsSessionSlot;
 
 static mbedtls_entropy_context entropy;
 static mbedtls_ctr_drbg_context drbg;
 static mbedtls_x509_crt ca_chain;
+static mbedtls_ssl_config ssl_conf_verified;
+static mbedtls_ssl_config ssl_conf_unverified;
+static bool configs_initialized;
+static DnsEntry dns_cache[DNS_CACHE_SIZE];
+static TlsSessionSlot tls_sessions[TLS_SESSION_SLOTS];
 static bool initialized;
 static bool trust_failed;
 static time_t last_date, last_date_rtc;
@@ -47,6 +72,89 @@ static void set_tls_err(char *err, size_t err_len, const char *what, int ret)
 	char buf[96];
 	mbedtls_strerror(ret, buf, sizeof buf);
 	set_err(err, err_len, "%s: %s (-0x%04x)", what, buf, (unsigned)-ret);
+}
+
+static void tls_sessions_clear(void)
+{
+	for (size_t i = 0; i < TLS_SESSION_SLOTS; i++) {
+		if (tls_sessions[i].active) {
+			mbedtls_ssl_session_free(&tls_sessions[i].session);
+			tls_sessions[i].active = false;
+		}
+	}
+}
+
+static TlsSessionSlot *tls_session_find(const char *host, unsigned short port)
+{
+	for (size_t i = 0; i < TLS_SESSION_SLOTS; i++) {
+		if (tls_sessions[i].active && tls_sessions[i].port == port &&
+		    strcasecmp(tls_sessions[i].host, host) == 0)
+			return &tls_sessions[i];
+	}
+	return NULL;
+}
+
+static void tls_session_evict(const char *host, unsigned short port)
+{
+	TlsSessionSlot *slot = tls_session_find(host, port);
+	if (!slot)
+		return;
+	mbedtls_ssl_session_free(&slot->session);
+	slot->active = false;
+}
+
+static void tls_session_save(const char *host, unsigned short port, const mbedtls_ssl_context *ssl)
+{
+	mbedtls_ssl_session fresh;
+	mbedtls_ssl_session_init(&fresh);
+	if (mbedtls_ssl_get_session(ssl, &fresh) != 0) {
+		mbedtls_ssl_session_free(&fresh);
+		return;
+	}
+
+	TlsSessionSlot *slot = tls_session_find(host, port);
+	if (!slot) {
+		slot = &tls_sessions[0];
+		for (size_t i = 0; i < TLS_SESSION_SLOTS; i++) {
+			if (!tls_sessions[i].active) {
+				slot = &tls_sessions[i];
+				break;
+			}
+			if (tls_sessions[i].used_at < slot->used_at)
+				slot = &tls_sessions[i];
+		}
+	}
+	if (slot->active)
+		mbedtls_ssl_session_free(&slot->session);
+	snprintf(slot->host, sizeof slot->host, "%s", host);
+	slot->port = port;
+	slot->used_at = ticks_to_millisecs(gettime());
+	slot->session = fresh;
+	slot->active = true;
+}
+
+static bool init_ssl_config(mbedtls_ssl_config *conf, bool verify, char *err, size_t err_len)
+{
+	mbedtls_ssl_config_init(conf);
+	int ret = mbedtls_ssl_config_defaults(conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+		MBEDTLS_SSL_PRESET_DEFAULT);
+	if (ret != 0) {
+		mbedtls_ssl_config_free(conf);
+		set_tls_err(err, err_len, "TLS config", ret);
+		return false;
+	}
+	mbedtls_ssl_conf_authmode(conf, verify ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
+	mbedtls_ssl_conf_ca_chain(conf, &ca_chain, NULL);
+	mbedtls_ssl_conf_rng(conf, mbedtls_ctr_drbg_random, &drbg);
+	mbedtls_ssl_conf_read_timeout(conf, IO_TIMEOUT_MS);
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
+	mbedtls_ssl_conf_session_tickets(conf, MBEDTLS_SSL_SESSION_TICKETS_ENABLED);
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3)
+	mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(
+		conf, MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED);
+#endif
+#endif
+	return true;
 }
 
 bool https_init(char *err, size_t err_len)
@@ -71,6 +179,15 @@ bool https_init(char *err, size_t err_len)
 	}
 
 	mbedtls_x509_crt_init(&ca_chain);
+	if (!configs_initialized) {
+		if (!init_ssl_config(&ssl_conf_verified, true, err, err_len))
+			return false;
+		if (!init_ssl_config(&ssl_conf_unverified, false, err, err_len)) {
+			mbedtls_ssl_config_free(&ssl_conf_verified);
+			return false;
+		}
+		configs_initialized = true;
+	}
 	if (!https_set_ca(cacert_pem, cacert_pem_size, err, err_len))
 		return false;
 	initialized = true;
@@ -99,6 +216,11 @@ bool https_set_ca(const void *pem, size_t len, char *err, size_t err_len)
 	}
 	mbedtls_x509_crt_free(&ca_chain);
 	ca_chain = chain;
+	if (configs_initialized) {
+		mbedtls_ssl_conf_ca_chain(&ssl_conf_verified, &ca_chain, NULL);
+		mbedtls_ssl_conf_ca_chain(&ssl_conf_unverified, &ca_chain, NULL);
+	}
+	tls_sessions_clear();
 	return true;
 }
 
@@ -171,13 +293,56 @@ static int bio_recv_timeout(void *ctx, unsigned char *buf, size_t len, uint32_t 
 	return ret;
 }
 
-static s32 tcp_connect(const Url *url, char *err, size_t err_len)
+static bool dns_cache_lookup(const char *host, uint64_t now, uint8_t ip[4])
 {
-	struct hostent *he = net_gethostbyname(url->host);
-	if (!he || he->h_length != 4 || !he->h_addr_list[0]) {
-		set_err(err, err_len, "DNS lookup failed for %s", url->host);
-		return -1;
+	for (size_t i = 0; i < DNS_CACHE_SIZE; i++) {
+		DnsEntry *e = &dns_cache[i];
+		if (!e->valid || strcasecmp(e->host, host) != 0)
+			continue;
+		if (now >= e->expires) {
+			e->valid = false;
+			return false;
+		}
+		memcpy(ip, e->ip, 4);
+		return true;
 	}
+	return false;
+}
+
+static void dns_cache_store(const char *host, uint64_t now, const uint8_t ip[4])
+{
+	DnsEntry *slot = NULL;
+	for (size_t i = 0; i < DNS_CACHE_SIZE; i++) {
+		DnsEntry *e = &dns_cache[i];
+		if (e->valid && strcasecmp(e->host, host) == 0) {
+			slot = e;
+			break;
+		}
+		if (!slot)
+			slot = e;
+		else if (!e->valid || now >= e->expires) {
+			if (slot->valid && now < slot->expires)
+				slot = e;
+		} else if (slot->valid && now < slot->expires && e->expires < slot->expires) {
+			slot = e;
+		}
+	}
+	snprintf(slot->host, sizeof slot->host, "%s", host);
+	memcpy(slot->ip, ip, 4);
+	slot->expires = now + DNS_CACHE_TTL_SECS;
+	slot->valid = true;
+}
+
+static void dns_cache_evict(const char *host)
+{
+	for (size_t i = 0; i < DNS_CACHE_SIZE; i++) {
+		if (dns_cache[i].valid && strcasecmp(dns_cache[i].host, host) == 0)
+			dns_cache[i].valid = false;
+	}
+}
+
+static s32 tcp_connect_ip(const uint8_t ip[4], unsigned short port, const char *host, char *err, size_t err_len)
+{
 	s32 sock = net_socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
 	if (sock < 0) {
 		set_err(err, err_len, "socket() failed (%d)", sock);
@@ -185,14 +350,40 @@ static s32 tcp_connect(const Url *url, char *err, size_t err_len)
 	}
 	struct sockaddr_in addr = { 0 };
 	addr.sin_family = AF_INET;
-	addr.sin_port = htons(url->port);
-	memcpy(&addr.sin_addr, he->h_addr_list[0], 4);
+	addr.sin_port = htons(port);
+	memcpy(&addr.sin_addr, ip, 4);
 	s32 ret = net_connect(sock, (struct sockaddr *)&addr, sizeof addr);
 	if (ret < 0) {
 		net_close(sock);
-		set_err(err, err_len, "connect to %s failed (%d)", url->host, ret);
+		set_err(err, err_len, "connect to %s failed (%d)", host, ret);
 		return -1;
 	}
+	return sock;
+}
+
+static s32 tcp_connect(const Url *url, char *err, size_t err_len)
+{
+	uint8_t cached_ip[4];
+	bool from_cache = dns_cache_lookup(url->host, ticks_to_secs(gettime()), cached_ip);
+	if (from_cache) {
+		s32 sock = tcp_connect_ip(cached_ip, url->port, url->host, err, err_len);
+		if (sock >= 0)
+			return sock;
+		dns_cache_evict(url->host);
+	}
+
+	struct hostent *he = net_gethostbyname(url->host);
+	if (!he || he->h_length != 4 || !he->h_addr_list[0]) {
+		set_err(err, err_len, "DNS lookup failed for %s", url->host);
+		return -1;
+	}
+	uint8_t ip[4];
+	memcpy(ip, he->h_addr_list[0], 4);
+	if (from_cache && memcmp(ip, cached_ip, 4) == 0)
+		return -1;
+	s32 sock = tcp_connect_ip(ip, url->port, url->host, err, err_len);
+	if (sock >= 0)
+		dns_cache_store(url->host, ticks_to_secs(gettime()), ip);
 	return sock;
 }
 
@@ -219,38 +410,46 @@ static bool buffer_reserve(Buffer *b, size_t extra)
 
 typedef enum { EXCHANGE_OK, EXCHANGE_ERROR, CONNECTION_FAILED } ExchangeResult;
 
-static ExchangeResult tls_exchange(const Url *url, const char *accept, bool verify, Buffer *raw, char *err, size_t err_len)
+static ExchangeResult tls_exchange(const Url *url, const char *accept, bool verify, HttpProvider *provider, Buffer *raw,
+	char *err, size_t err_len)
 {
 	s32 sock = tcp_connect(url, err, err_len);
 	if (sock < 0)
 		return CONNECTION_FAILED;
 
 	mbedtls_ssl_context ssl;
-	mbedtls_ssl_config conf;
 	mbedtls_ssl_init(&ssl);
-	mbedtls_ssl_config_init(&conf);
+	const mbedtls_ssl_config *conf = verify ? &ssl_conf_verified : &ssl_conf_unverified;
 	ExchangeResult result = EXCHANGE_ERROR;
 	int ret;
 
-	if ((ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-		     MBEDTLS_SSL_PRESET_DEFAULT)) != 0) {
-		set_tls_err(err, err_len, "TLS config", ret);
-		goto done;
-	}
-	mbedtls_ssl_conf_authmode(&conf, verify ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
-	mbedtls_ssl_conf_ca_chain(&conf, &ca_chain, NULL);
-	mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
-	mbedtls_ssl_conf_read_timeout(&conf, IO_TIMEOUT_MS);
-
-	if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0 || (ret = mbedtls_ssl_set_hostname(&ssl, url->host)) != 0) {
+	if ((ret = mbedtls_ssl_setup(&ssl, conf)) != 0 || (ret = mbedtls_ssl_set_hostname(&ssl, url->host)) != 0) {
 		set_tls_err(err, err_len, "TLS setup", ret);
 		goto done;
 	}
+	bool used_cached_session = false;
+	if (verify) {
+		TlsSessionSlot *cached = tls_session_find(url->host, url->port);
+		if (cached) {
+			cached->used_at = ticks_to_millisecs(gettime());
+			used_cached_session = mbedtls_ssl_set_session(&ssl, &cached->session) == 0;
+		}
+	}
 	mbedtls_ssl_set_bio(&ssl, &sock, bio_send, NULL, bio_recv_timeout);
 
+	bool saved_ticket = false;
 	while ((ret = mbedtls_ssl_handshake(&ssl)) != 0) {
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
+		if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+			if (verify) {
+				tls_session_save(url->host, url->port, &ssl);
+				saved_ticket = true;
+			}
+			continue;
+		}
+		if (used_cached_session)
+			tls_session_evict(url->host, url->port);
 		uint32_t flags = verify ? mbedtls_ssl_get_verify_result(&ssl) : 0;
 		if (flags == UINT32_MAX)
 			flags = 0;
@@ -272,13 +471,17 @@ static ExchangeResult tls_exchange(const Url *url, const char *accept, bool veri
 		"Host: %s\r\n"
 		"User-Agent: " USER_AGENT "\r\n"
 		"Accept: %s\r\n"
-		"Accept-Encoding: identity\r\n"
+		"Accept-Encoding: gzip\r\n"
 		"Connection: close\r\n\r\n",
 		url->path, url->host, accept);
 	if (req_len >= (int)sizeof request) {
 		set_err(err, err_len, "request too long");
 		goto done;
 	}
+	unsigned wait_ms = http_provider_pace_delay(provider, ticks_to_millisecs(gettime()));
+	if (wait_ms > 0)
+		usleep(wait_ms * 1000);
+	http_provider_note_request(provider, ticks_to_millisecs(gettime()));
 	for (int sent = 0; sent < req_len;) {
 		ret = mbedtls_ssl_write(&ssl, (const unsigned char *)request + sent, req_len - sent);
 		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -307,20 +510,27 @@ static ExchangeResult tls_exchange(const Url *url, const char *accept, bool veri
 		}
 		if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
 			break;
-		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE ||
-		    ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+		if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+			if (verify) {
+				tls_session_save(url->host, url->port, &ssl);
+				saved_ticket = true;
+			}
+			continue;
+		}
+		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
 		result = CONNECTION_FAILED;
 		set_tls_err(err, err_len, "TLS read", ret);
 		goto done;
 	}
+	if (verify && !saved_ticket)
+		tls_session_save(url->host, url->port, &ssl);
 	raw->data[raw->len] = '\0';
 	mbedtls_ssl_close_notify(&ssl);
 	result = EXCHANGE_OK;
 
 done:
 	mbedtls_ssl_free(&ssl);
-	mbedtls_ssl_config_free(&conf);
 	net_close(sock);
 	return result;
 }
@@ -367,18 +577,125 @@ static long dechunk(char *body, size_t len)
 	return dst - body;
 }
 
-static ExchangeResult parse_response(Buffer *raw, HttpResponse *out, char *location, size_t location_len, char *err,
-	size_t err_len)
+typedef enum { GUNZIP_OK, GUNZIP_ERROR, GUNZIP_TOO_LARGE, GUNZIP_OOM } GunzipResult;
+
+static GunzipResult gunzip(const char *src, size_t src_len, size_t max_len, char **out, size_t *out_len)
+{
+	if (src_len == 0)
+		return GUNZIP_ERROR;
+	z_stream zs = { 0 };
+	zs.next_in = (Bytef *)src;
+	zs.avail_in = (uInt)src_len;
+	if (inflateInit2(&zs, 16 + MAX_WBITS) != Z_OK)
+		return GUNZIP_ERROR;
+
+	size_t cap = src_len * 2;
+	if (cap < 4096)
+		cap = 4096;
+	if (cap > max_len + 2)
+		cap = max_len + 2;
+	char *buf = malloc(cap);
+	if (!buf) {
+		inflateEnd(&zs);
+		return GUNZIP_OOM;
+	}
+
+	size_t len = 0;
+	GunzipResult status = GUNZIP_ERROR;
+	for (;;) {
+		if (len >= cap - 1) {
+			if (len > max_len) {
+				status = GUNZIP_TOO_LARGE;
+				break;
+			}
+			size_t next_cap = cap < (max_len + 2) / 2 ? cap * 2 : max_len + 2;
+			if (next_cap <= cap) {
+				status = GUNZIP_TOO_LARGE;
+				break;
+			}
+			char *grown = realloc(buf, next_cap);
+			if (!grown) {
+				status = GUNZIP_OOM;
+				break;
+			}
+			buf = grown;
+			cap = next_cap;
+		}
+		zs.next_out = (Bytef *)(buf + len);
+		zs.avail_out = (uInt)(cap - 1 - len);
+		int ret = inflate(&zs, Z_NO_FLUSH);
+		len = (size_t)((char *)zs.next_out - buf);
+		if (len > max_len) {
+			status = GUNZIP_TOO_LARGE;
+			break;
+		}
+		if (ret == Z_STREAM_END) {
+			if (zs.avail_in == 0) {
+				status = GUNZIP_OK;
+				break;
+			}
+			if (inflateReset(&zs) != Z_OK)
+				break;
+			continue;
+		}
+		if (ret != Z_OK)
+			break;
+		if (zs.avail_in == 0 && zs.avail_out > 0)
+			break;
+	}
+
+	inflateEnd(&zs);
+	if (status != GUNZIP_OK) {
+		free(buf);
+		return status;
+	}
+	buf[len] = '\0';
+	char *shrunk = realloc(buf, len + 1);
+	*out = shrunk ? shrunk : buf;
+	*out_len = len;
+	return GUNZIP_OK;
+}
+
+static long parse_content_length(const char *value, int len)
+{
+	while (len > 0 && (value[len - 1] == ' ' || value[len - 1] == '\t'))
+		len--;
+	if (len <= 0)
+		return -1;
+	unsigned long n = 0;
+	for (int i = 0; i < len; i++) {
+		if (value[i] < '0' || value[i] > '9')
+			return -1;
+		if (n > (unsigned long)INT32_MAX / 10)
+			return -1;
+		n = n * 10 + (unsigned long)(value[i] - '0');
+		if (n > (unsigned long)INT32_MAX)
+			return -1;
+	}
+	return (long)n;
+}
+
+static bool is_gzip_encoding(const char *value, int len)
+{
+	while (len > 0 && (value[len - 1] == ' ' || value[len - 1] == '\t'))
+		len--;
+	return (len == 4 && strncasecmp(value, "gzip", 4) == 0) ||
+	       (len == 6 && strncasecmp(value, "x-gzip", 6) == 0);
+}
+
+static ExchangeResult parse_response(Buffer *raw, HttpResponse *out, char **headers_out, size_t *wire_len_out,
+	char *location, size_t location_len, char *err, size_t err_len)
 {
 	char *body = strstr(raw->data, "\r\n\r\n");
 	if (!body || sscanf(raw->data, "HTTP/%*s %d", &out->status) != 1) {
 		set_err(err, err_len, "malformed HTTP response");
 		return CONNECTION_FAILED;
 	}
+	size_t header_len = (size_t)(body - raw->data) + 2;
 	body[2] = '\0'; // terminate the header block after the last header's CRLF
 	const char *headers = raw->data;
 	body += 4;
-	size_t body_len = raw->len - (body - raw->data);
+	size_t body_len = raw->len - (size_t)(body - raw->data);
 
 	const char *value;
 	int value_len;
@@ -394,6 +711,27 @@ static ExchangeResult parse_response(Buffer *raw, HttpResponse *out, char *locat
 		if (!utc_parse_http_date(date, &out->date))
 			out->date = 0;
 	}
+	bool skip_body = out->status == 429 || (out->status >= 500 && out->status < 600) ||
+			 (out->status >= 300 && out->status < 400 && location[0]);
+	if (skip_body) {
+		char *headers_copy = malloc(header_len + 1);
+		if (!headers_copy) {
+			set_err(err, err_len, "out of memory");
+			return EXCHANGE_ERROR;
+		}
+		memcpy(headers_copy, headers, header_len + 1);
+		raw->data[0] = '\0';
+		char *shrunk = realloc(raw->data, 1);
+		out->body = shrunk ? shrunk : raw->data;
+		out->len = 0;
+		raw->data = NULL;
+		raw->len = raw->cap = 0;
+		*headers_out = headers_copy;
+		*wire_len_out = 0;
+		return EXCHANGE_OK;
+	}
+
+	bool chunked = false;
 	if ((value_len = find_header(headers, "Transfer-Encoding", &value)) > 0 &&
 	    strncasecmp(value, "chunked", 7) == 0) {
 		long decoded = dechunk(body, body_len);
@@ -401,17 +739,59 @@ static ExchangeResult parse_response(Buffer *raw, HttpResponse *out, char *locat
 			set_err(err, err_len, "malformed chunked body");
 			return CONNECTION_FAILED;
 		}
-		body_len = decoded;
+		body_len = (size_t)decoded;
+		chunked = true;
 	}
 
-	out->len = body_len;
-	out->body = malloc(body_len + 1);
-	if (!out->body) {
+	size_t wire_len = body_len;
+	if (!chunked && (value_len = find_header(headers, "Content-Length", &value)) > 0) {
+		long expected = parse_content_length(value, value_len);
+		if (expected >= 0 && wire_len < (size_t)expected) {
+			set_err(err, err_len, "truncated HTTP response");
+			return CONNECTION_FAILED;
+		}
+	}
+
+	bool gzipped = (value_len = find_header(headers, "Content-Encoding", &value)) > 0 &&
+		       is_gzip_encoding(value, value_len);
+
+	char *headers_copy = malloc(header_len + 1);
+	if (!headers_copy) {
 		set_err(err, err_len, "out of memory");
 		return EXCHANGE_ERROR;
 	}
-	memcpy(out->body, body, body_len);
-	out->body[body_len] = '\0';
+	memcpy(headers_copy, headers, header_len + 1);
+
+	if (gzipped && (body_len > 0 || out->status == 200)) {
+		GunzipResult gz = gunzip(body, body_len, MAX_RESPONSE, &out->body, &out->len);
+		if (gz != GUNZIP_OK) {
+			free(headers_copy);
+			if (gz == GUNZIP_OOM) {
+				set_err(err, err_len, "out of memory");
+				return EXCHANGE_ERROR;
+			}
+			if (gz == GUNZIP_TOO_LARGE) {
+				set_err(err, err_len, "response too large");
+				return EXCHANGE_ERROR;
+			}
+			set_err(err, err_len, "gzip decompression failed");
+			return CONNECTION_FAILED;
+		}
+		free(raw->data);
+		raw->data = NULL;
+		raw->len = raw->cap = 0;
+	} else {
+		memmove(raw->data, body, body_len);
+		raw->data[body_len] = '\0';
+		char *shrunk = realloc(raw->data, body_len + 1);
+		out->body = shrunk ? shrunk : raw->data;
+		out->len = body_len;
+		raw->data = NULL;
+		raw->len = raw->cap = 0;
+	}
+
+	*headers_out = headers_copy;
+	*wire_len_out = wire_len;
 	return EXCHANGE_OK;
 }
 
@@ -443,15 +823,18 @@ static bool get(const char *url_str, const char *accept, bool verify, HttpRespon
 		}
 
 		Buffer raw = { 0 };
+		char *headers = NULL;
+		size_t wire_len = 0;
 		char location[512];
-		ExchangeResult result = tls_exchange(&url, accept, verify, &raw, err, err_len);
+		ExchangeResult result = tls_exchange(&url, accept, verify, provider, &raw, err, err_len);
 		if (result == EXCHANGE_OK)
-			result = parse_response(&raw, out, location, sizeof location, err, err_len);
+			result = parse_response(&raw, out, &headers, &wire_len, location, sizeof location, err, err_len);
 		uint64_t now = ticks_to_secs(gettime());
 		if (result == EXCHANGE_OK)
-			http_cache_record(provider, current, accept, now, raw.data, out);
+			http_cache_record(provider, current, accept, now, headers, wire_len, out);
 		else if (result == CONNECTION_FAILED)
 			http_provider_failure(provider, now);
+		free(headers);
 		free(raw.data);
 		if (result != EXCHANGE_OK)
 			return false;
@@ -481,6 +864,11 @@ bool https_get(const char *url, const char *accept, HttpResponse *out, char *err
 bool https_host_cooling_down(const char *host)
 {
 	return http_provider_cooling_down(http_provider(host, true), ticks_to_secs(gettime()));
+}
+
+bool https_host_pacing(const char *host)
+{
+	return http_provider_pace_delay(http_provider(host, true), ticks_to_millisecs(gettime())) > 0;
 }
 
 bool https_get_unverified(const char *url, const char *accept, HttpResponse *out, char *err, size_t err_len)

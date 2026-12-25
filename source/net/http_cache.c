@@ -13,27 +13,34 @@
 #define MAX_RESPONSE_AGE 86400
 #define DEFAULT_RETRY 60
 #define MAX_BACKOFF 900
+#define PROVIDER_HOSTS 2
 
 struct HttpProvider {
-	const char *host;
+	const char *hosts[PROVIDER_HOSTS];
+	unsigned interval_ms;
 	uint64_t retry_at;
+	uint64_t last_request_ms;
 	unsigned backoff;
+	bool has_request;
 	bool skip_cache;
+	bool date_includes_age;
 };
 
 HttpProvider *http_provider(const char *host, bool verified)
 {
 	static HttpProvider providers[] = {
-		{ .host = "api.weather.gov" },
-		{ .host = "forecast.weather.gov" },
-		{ .host = "www.spc.noaa.gov", .skip_cache = true },
-		{ .host = "mesonet.agron.iastate.edu" },
+		{ .hosts = { "api.weather.gov" }, .interval_ms = 500 },
+		{ .hosts = { "forecast.weather.gov" }, .interval_ms = 500 },
+		{ .hosts = { "www.spc.noaa.gov" }, .interval_ms = 10000, .skip_cache = true },
+		{ .hosts = { "mesonet.agron.iastate.edu", "iem.weather.im" }, .interval_ms = 2000,
+			.date_includes_age = true },
 	};
 	if (!verified)
 		return NULL;
 	for (size_t i = 0; i < sizeof providers / sizeof providers[0]; i++)
-		if (strcasecmp(host, providers[i].host) == 0)
-			return &providers[i];
+		for (size_t j = 0; j < PROVIDER_HOSTS && providers[i].hosts[j]; j++)
+			if (strcasecmp(host, providers[i].hosts[j]) == 0)
+				return &providers[i];
 	return NULL;
 }
 
@@ -49,6 +56,24 @@ void http_provider_failure(HttpProvider *provider, uint64_t now)
 	unsigned delay = provider->backoff ? provider->backoff * 2 : DEFAULT_RETRY;
 	provider->backoff = delay < MAX_BACKOFF ? delay : MAX_BACKOFF;
 	provider->retry_at = now + provider->backoff;
+}
+
+unsigned http_provider_pace_delay(const HttpProvider *provider, uint64_t now_ms)
+{
+	if (!provider || !provider->has_request || now_ms < provider->last_request_ms)
+		return 0;
+	uint64_t elapsed = now_ms - provider->last_request_ms;
+	if (elapsed >= provider->interval_ms)
+		return 0;
+	return (unsigned)(provider->interval_ms - elapsed);
+}
+
+void http_provider_note_request(HttpProvider *provider, uint64_t now_ms)
+{
+	if (!provider)
+		return;
+	provider->last_request_ms = now_ms;
+	provider->has_request = true;
 }
 
 typedef struct {
@@ -157,16 +182,16 @@ static time_t retry_delay(const char *value, time_t date)
 }
 
 void http_cache_record(HttpProvider *provider, const char *url, const char *accept, uint64_t now, char *headers,
-	HttpResponse *response)
+	size_t wire_len, HttpResponse *response)
 {
 	if (!provider)
 		return;
-	bool server_error = response->status >= 500 && response->status < 600;
-	if (response->status >= 200 && response->status < 400) {
+	bool retryable = response->status == 429 || (response->status >= 500 && response->status < 600);
+	if (response->status >= 200 && response->status < 300) {
 		provider->backoff = 0;
 		provider->retry_at = 0;
 	}
-	if (response->status != 200 && response->status != 429 && !server_error)
+	if (response->status != 200 && !retryable)
 		return;
 
 	long max_age = -1, age = 0;
@@ -189,8 +214,11 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 			utc_parse_http_date(value, &expires);
 		else if (!strcasecmp(line, "Vary") && strchr(value, '*'))
 			cacheable = false;
-		else if (!strcasecmp(line, "Content-Length") && seconds(value) != (long)response->len)
-			cacheable = false;
+		else if (!strcasecmp(line, "Content-Length")) {
+			long expected = seconds(value);
+			if (expected < 0 || (size_t)expected != wire_len)
+				cacheable = false;
+		}
 		else if (!strcasecmp(line, "Retry-After"))
 			retry = value;
 	}
@@ -198,13 +226,9 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 	time_t lifetime = max_age;
 	if (max_age < 0 && expires && response->date)
 		lifetime = expires - response->date;
-	if (response->date && age > 0 && age <= MAX_RESPONSE_AGE)
+	if (response->date && !provider->date_includes_age && age > 0 && age <= MAX_RESPONSE_AGE)
 		response->date += age;
-	if (response->status == 429) {
-		provider->retry_at = now + retry_delay(retry, response->date);
-		return;
-	}
-	if (server_error) {
+	if (retryable) {
 		http_provider_failure(provider, now);
 		uint64_t retry_at = now + retry_delay(retry, response->date);
 		if (retry_at > provider->retry_at)

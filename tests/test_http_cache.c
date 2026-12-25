@@ -18,7 +18,7 @@ static void record(const char *url, uint64_t now, int status, const char *fields
 	char headers[256];
 	snprintf(headers, sizeof headers, "HTTP/1.1 %d\r\n%s\r\n", status, fields);
 	HttpResponse response = { .status = status, .body = "abc", .len = 3, .date = date };
-	http_cache_record(nws, url, ACCEPT, now, headers, &response);
+	http_cache_record(nws, url, ACCEPT, now, headers, response.len, &response);
 }
 
 static void test_hits(void)
@@ -26,7 +26,7 @@ static void test_hits(void)
 	char headers[] = "cAcHe-CoNtRoL: public, MAX-AGE = \"30\" \r\nAge: 10\r\nExpires: Wed, 14 Oct 2026 17:00:00 GMT\r\n";
 	char body[] = "a\0b";
 	HttpResponse response = { .status = 200, .body = body, .len = 3, .date = date };
-	http_cache_record(nws, URL, ACCEPT, 100, headers, &response);
+	http_cache_record(nws, URL, ACCEPT, 100, headers, response.len, &response);
 	assert(response.date == date + 10);
 	body[0] = 'x';
 	HttpResponse hit;
@@ -60,9 +60,9 @@ static void test_invalidate(void)
 	HttpLookup blocked = http_cache_lookup(nws, OTHER, ACCEPT, 151, &hit);
 	assert(blocked != HTTP_CACHE_MISS && blocked != HTTP_CACHE_HIT);
 	assert(http_cache_lookup(nws, point, ACCEPT, 151, &hit) == blocked);
-	assert(http_cache_lookup(nws, point, ACCEPT, 160, &hit) == HTTP_CACHE_MISS);
 	assert(http_cache_lookup(nws, URL, ACCEPT, 160, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
+	assert(http_cache_lookup(nws, point, ACCEPT, 210, &hit) == HTTP_CACHE_MISS);
 }
 
 static void test_skipped(void)
@@ -110,16 +110,24 @@ static void test_rate_limit(void)
 	assert(http_cache_lookup(nws, URL, ACCEPT, 301, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
 	assert(http_cache_lookup(other, "https://forecast.weather.gov/", ACCEPT, 301, &hit) == HTTP_CACHE_MISS);
-	assert_retry_at(325);
+	assert_retry_at(360);
 
-	record(OTHER, 400, 429, "retry-after: Wed, 14 Oct 2026 16:50:00 GMT");
-	assert_retry_at(433);
-	record(OTHER, 500, 429, "Retry-After: -1");
-	assert_retry_at(560);
-	record(OTHER, 600, 429, "");
-	assert_retry_at(660);
-	record(OTHER, 660, 429, "Retry-After: 99999999999999999999999");
+	record(OTHER, 360, 429, "Retry-After: 0");
+	assert_retry_at(480);
+	record(OTHER, 480, 429, "");
 	assert_retry_at(720);
+	record(OTHER, 720, 429, "Retry-After: -1");
+	assert_retry_at(1200);
+	record(OTHER, 1200, 429, "Retry-After: 99999999999999999999999");
+	assert_retry_at(2100);
+	record(OTHER, 2100, 429, "Retry-After: 1200");
+	assert_retry_at(3300);
+
+	record(URL, 3300, 200, "");
+	record(OTHER, 3300, 429, "");
+	assert_retry_at(3360);
+	record(OTHER, 3360, 429, "retry-after: Wed, 14 Oct 2026 17:00:00 GMT");
+	assert_retry_at(3993);
 }
 
 static void test_backoff(void)
@@ -163,7 +171,7 @@ static void test_server_retry_after(void)
 	record(OTHER, 9100, 504, "Retry-After: invalid");
 	assert_retry_at(9340);
 	record(OTHER, 9340, 429, "Retry-After: 25");
-	assert_retry_at(9365);
+	assert_retry_at(9820);
 }
 
 static void test_spc(void)
@@ -172,13 +180,13 @@ static void test_spc(void)
 	const char *url = "https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson";
 	HttpResponse response = { .status = 200, .body = "abc", .len = 3, .date = date };
 	char headers[] = "Cache-Control: max-age=3600\r\nAge: 15";
-	http_cache_record(spc, url, ACCEPT, 100, headers, &response);
+	http_cache_record(spc, url, ACCEPT, 100, headers, response.len, &response);
 	assert(response.date == date + 15);
 	HttpResponse hit;
 	assert(http_cache_lookup(spc, url, ACCEPT, 101, &hit) == HTTP_CACHE_MISS);
 	response.status = 429;
 	char retry[] = "Retry-After: 600";
-	http_cache_record(spc, url, ACCEPT, 200, retry, &response);
+	http_cache_record(spc, url, ACCEPT, 200, retry, response.len, &response);
 	assert(http_cache_lookup(spc, url, ACCEPT, 500, &hit) == HTTP_COOLDOWN);
 	assert(http_cache_lookup(spc, url, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
 }
@@ -189,20 +197,123 @@ static void test_bounds(void)
 	HttpResponse response = { .status = 200, .body = body, .len = sizeof body - 1 };
 	char headers[] = "Cache-Control: max-age=7200";
 	HttpResponse hit;
-	http_cache_record(nws, URL, ACCEPT, 800, headers, &response);
+	http_cache_record(nws, URL, ACCEPT, 800, headers, response.len, &response);
 	assert(http_cache_lookup(nws, URL, ACCEPT, 800, &hit) == HTTP_CACHE_MISS);
 	response.len = 60000;
 	char url[128];
 	for (int i = 0; i < 5; i++) {
 		char fresh[] = "Cache-Control: max-age=7200";
 		snprintf(url, sizeof url, "%s&n=%d", URL, i);
-		http_cache_record(nws, url, ACCEPT, 800, fresh, &response);
+		http_cache_record(nws, url, ACCEPT, 800, fresh, response.len, &response);
 	}
 	assert(http_cache_lookup(nws, URL "&n=0", ACCEPT, 801, &hit) == HTTP_CACHE_MISS);
 	assert(http_cache_lookup(nws, url, ACCEPT, 801, &hit) == HTTP_CACHE_HIT);
 	assert(!hit.date && hit.len == response.len);
 	free(hit.body);
 	assert(http_cache_lookup(nws, url, ACCEPT, 4400, &hit) == HTTP_CACHE_MISS);
+}
+
+static void test_gzip_wire_length(void)
+{
+	const char *gzip_url = "https://api.weather.gov/gridpoints/DTX/1,2/stations?limit=6";
+	char body[] = "{\"type\":\"FeatureCollection\",\"features\":[]}";
+	HttpResponse response = { .status = 200, .body = body, .len = sizeof body - 1, .date = date };
+	char headers[] = "HTTP/1.1 200 OK\r\nCache-Control: max-age=120\r\nContent-Encoding: gzip\r\nContent-Length: 24\r\n";
+	http_cache_record(nws, gzip_url, ACCEPT, 1000, headers, 24, &response);
+	HttpResponse hit;
+	assert(http_cache_lookup(nws, gzip_url, ACCEPT, 1010, &hit) == HTTP_CACHE_HIT);
+	assert(hit.len == response.len && strcmp(hit.body, body) == 0);
+	free(hit.body);
+
+	const char *trunc_url = "https://api.weather.gov/gridpoints/DTX/3,4/stations?limit=6";
+	char trunc_headers[] =
+		"HTTP/1.1 200 OK\r\nCache-Control: max-age=120\r\nContent-Encoding: gzip\r\nContent-Length: 24\r\n";
+	http_cache_record(nws, trunc_url, ACCEPT, 1000, trunc_headers, 18, &response);
+	assert(http_cache_lookup(nws, trunc_url, ACCEPT, 1010, &hit) == HTTP_CACHE_MISS);
+}
+
+static void test_pacing(void)
+{
+	HttpProvider *iem = http_provider("mesonet.agron.iastate.edu", true);
+	HttpProvider *mapclick = http_provider("forecast.weather.gov", true);
+	assert(iem && mapclick && iem != mapclick);
+	assert(http_provider_pace_delay(NULL, 1000) == 0);
+	assert(http_provider_pace_delay(iem, 1000) == 0);
+
+	http_provider_note_request(iem, 1000);
+	assert(http_provider_pace_delay(iem, 1000) == 2000);
+	assert(http_provider_pace_delay(iem, 1050) == 1950);
+	assert(http_provider_pace_delay(iem, 2999) == 1);
+	assert(http_provider_pace_delay(iem, 3000) == 0);
+	assert(http_provider_pace_delay(iem, 3001) == 0);
+	assert(http_provider_pace_delay(iem, 900) == 0);
+	assert(http_provider_pace_delay(mapclick, 1005) == 0);
+	http_provider_note_request(mapclick, 1005);
+	assert(http_provider_pace_delay(mapclick, 1504) == 1);
+	assert(http_provider_pace_delay(mapclick, 1505) == 0);
+	HttpProvider *spc = http_provider("www.spc.noaa.gov", true);
+	http_provider_note_request(spc, 1000);
+	assert(http_provider_pace_delay(spc, 10999) == 1);
+	assert(http_provider_pace_delay(spc, 11000) == 0);
+
+	const char *radar_url = "https://mesonet.agron.iastate.edu/cache/tile.png";
+	char body[] = "png";
+	HttpResponse response = { .status = 200, .body = body, .len = 3, .date = date };
+	char headers[] = "Cache-Control: max-age=300\r\nContent-Length: 3\r\n";
+	http_cache_record(iem, radar_url, "image/png", 10, headers, 3, &response);
+	HttpResponse hit;
+	assert(http_cache_lookup(iem, radar_url, "image/png", 11, &hit) == HTTP_CACHE_HIT);
+	free(hit.body);
+	assert(http_provider_pace_delay(iem, 1050) == 1950);
+}
+
+static HttpLookup fetch_redirected_radar(uint64_t now, int status, const char *fields, HttpResponse *response)
+{
+	const char *origin_url = "https://mesonet.agron.iastate.edu/archive/data/n0r.png";
+	const char *mirror_url = "https://iem.weather.im/archive/data/n0r.png";
+	HttpProvider *origin = http_provider("mesonet.agron.iastate.edu", true);
+	HttpProvider *mirror = http_provider("iem.weather.im", true);
+	HttpLookup lookup = http_cache_lookup(origin, origin_url, "image/png", now, response);
+	if (lookup != HTTP_CACHE_MISS)
+		return lookup;
+
+	http_provider_note_request(origin, now * 1000);
+	char redirect[] = "Location: https://iem.weather.im/archive/data/n0r.png\r\n";
+	*response = (HttpResponse){ .status = 302, .body = "", .date = date };
+	http_cache_record(origin, origin_url, "image/png", now, redirect, 0, response);
+	assert(http_provider_pace_delay(mirror, now * 1000) == 2000);
+
+	lookup = http_cache_lookup(mirror, mirror_url, "image/png", now, response);
+	if (lookup != HTTP_CACHE_MISS)
+		return lookup;
+	char headers[256];
+	snprintf(headers, sizeof headers, "%s", fields);
+	*response = (HttpResponse){ .status = status, .body = "png", .len = 3, .date = date };
+	http_cache_record(mirror, mirror_url, "image/png", now, headers, 3, response);
+	return HTTP_CACHE_MISS;
+}
+
+static void test_radar_redirect(void)
+{
+	HttpProvider *origin = http_provider("mesonet.agron.iastate.edu", true);
+	assert(origin && origin == http_provider("iem.weather.im", true));
+	HttpResponse response;
+
+	assert(fetch_redirected_radar(1000, 429, "Retry-After: 600", &response) == HTTP_CACHE_MISS);
+	assert(fetch_redirected_radar(1599, 200, "", &response) == HTTP_COOLDOWN);
+	assert(fetch_redirected_radar(1600, 503, "", &response) == HTTP_CACHE_MISS);
+	assert(http_provider_cooling_down(origin, 1719));
+	assert(!http_provider_cooling_down(origin, 1720));
+
+	const char *cached = "Cache-Control: max-age=3600\r\nCache-Control: public\r\nAge: 3173";
+	assert(fetch_redirected_radar(1720, 200, cached, &response) == HTTP_CACHE_MISS);
+	assert(response.date == date);
+	assert(fetch_redirected_radar(2146, 200, cached, &response) == HTTP_CACHE_HIT);
+	assert(response.date == date + 426);
+	free(response.body);
+	assert(fetch_redirected_radar(2147, 429, "", &response) == HTTP_CACHE_MISS);
+	assert(http_provider_cooling_down(origin, 2206));
+	assert(!http_provider_cooling_down(origin, 2207));
 }
 
 int main(void)
@@ -219,6 +330,9 @@ int main(void)
 	test_rate_limit();
 	test_spc();
 	test_bounds();
+	test_gzip_wire_length();
+	test_pacing();
+	test_radar_redirect();
 	test_backoff();
 	test_server_retry_after();
 	puts("all tests passed");
