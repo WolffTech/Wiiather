@@ -241,13 +241,16 @@ static void test_pacing(void)
 	assert(http_provider_pace_delay(iem, 1000) == 0);
 
 	http_provider_note_request(iem, 1000);
-	assert(http_provider_pace_delay(iem, 1000) == 500);
-	assert(http_provider_pace_delay(iem, 1050) == 450);
-	assert(http_provider_pace_delay(iem, 1499) == 1);
-	assert(http_provider_pace_delay(iem, 1500) == 0);
-	assert(http_provider_pace_delay(iem, 1501) == 0);
+	assert(http_provider_pace_delay(iem, 1000) == 2000);
+	assert(http_provider_pace_delay(iem, 1050) == 1950);
+	assert(http_provider_pace_delay(iem, 2999) == 1);
+	assert(http_provider_pace_delay(iem, 3000) == 0);
+	assert(http_provider_pace_delay(iem, 3001) == 0);
 	assert(http_provider_pace_delay(iem, 900) == 0);
 	assert(http_provider_pace_delay(mapclick, 1005) == 0);
+	http_provider_note_request(mapclick, 1005);
+	assert(http_provider_pace_delay(mapclick, 1504) == 1);
+	assert(http_provider_pace_delay(mapclick, 1505) == 0);
 
 	const char *radar_url = "https://mesonet.agron.iastate.edu/cache/tile.png";
 	char body[] = "png";
@@ -257,7 +260,56 @@ static void test_pacing(void)
 	HttpResponse hit;
 	assert(http_cache_lookup(iem, radar_url, "image/png", 11, &hit) == HTTP_CACHE_HIT);
 	free(hit.body);
-	assert(http_provider_pace_delay(iem, 1050) == 450);
+	assert(http_provider_pace_delay(iem, 1050) == 1950);
+}
+
+static HttpLookup fetch_redirected_radar(uint64_t now, int status, const char *fields, HttpResponse *response)
+{
+	const char *origin_url = "https://mesonet.agron.iastate.edu/archive/data/n0r.png";
+	const char *mirror_url = "https://iem.weather.im/archive/data/n0r.png";
+	HttpProvider *origin = http_provider("mesonet.agron.iastate.edu", true);
+	HttpProvider *mirror = http_provider("iem.weather.im", true);
+	HttpLookup lookup = http_cache_lookup(origin, origin_url, "image/png", now, response);
+	if (lookup != HTTP_CACHE_MISS)
+		return lookup;
+
+	http_provider_note_request(origin, now * 1000);
+	char redirect[] = "Location: https://iem.weather.im/archive/data/n0r.png\r\n";
+	*response = (HttpResponse){ .status = 302, .body = "", .date = date };
+	http_cache_record(origin, origin_url, "image/png", now, redirect, 0, response);
+	assert(http_provider_pace_delay(mirror, now * 1000) == 2000);
+
+	lookup = http_cache_lookup(mirror, mirror_url, "image/png", now, response);
+	if (lookup != HTTP_CACHE_MISS)
+		return lookup;
+	char headers[256];
+	snprintf(headers, sizeof headers, "%s", fields);
+	*response = (HttpResponse){ .status = status, .body = "png", .len = 3, .date = date };
+	http_cache_record(mirror, mirror_url, "image/png", now, headers, 3, response);
+	return HTTP_CACHE_MISS;
+}
+
+static void test_radar_redirect(void)
+{
+	HttpProvider *origin = http_provider("mesonet.agron.iastate.edu", true);
+	assert(origin && origin == http_provider("iem.weather.im", true));
+	HttpResponse response;
+
+	assert(fetch_redirected_radar(1000, 429, "Retry-After: 600", &response) == HTTP_CACHE_MISS);
+	assert(fetch_redirected_radar(1599, 200, "", &response) == HTTP_COOLDOWN);
+	assert(fetch_redirected_radar(1600, 503, "", &response) == HTTP_CACHE_MISS);
+	assert(http_provider_cooling_down(origin, 1719));
+	assert(!http_provider_cooling_down(origin, 1720));
+
+	const char *cached = "Cache-Control: max-age=3600\r\nCache-Control: public\r\nAge: 3173";
+	assert(fetch_redirected_radar(1720, 200, cached, &response) == HTTP_CACHE_MISS);
+	assert(response.date == date);
+	assert(fetch_redirected_radar(2146, 200, cached, &response) == HTTP_CACHE_HIT);
+	assert(response.date == date + 426);
+	free(response.body);
+	assert(fetch_redirected_radar(2147, 429, "", &response) == HTTP_CACHE_MISS);
+	assert(http_provider_cooling_down(origin, 2206));
+	assert(!http_provider_cooling_down(origin, 2207));
 }
 
 int main(void)
@@ -276,6 +328,7 @@ int main(void)
 	test_bounds();
 	test_gzip_wire_length();
 	test_pacing();
+	test_radar_redirect();
 	test_backoff();
 	test_server_retry_after();
 	puts("all tests passed");

@@ -13,30 +13,34 @@
 #define MAX_RESPONSE_AGE 86400
 #define DEFAULT_RETRY 60
 #define MAX_BACKOFF 900
-#define MIN_REQUEST_INTERVAL_MS 500
+#define PROVIDER_HOSTS 2
 
 struct HttpProvider {
-	const char *host;
+	const char *hosts[PROVIDER_HOSTS];
+	unsigned interval_ms;
 	uint64_t retry_at;
 	uint64_t last_request_ms;
 	unsigned backoff;
 	bool has_request;
 	bool skip_cache;
+	bool date_includes_age;
 };
 
 HttpProvider *http_provider(const char *host, bool verified)
 {
 	static HttpProvider providers[] = {
-		{ .host = "api.weather.gov" },
-		{ .host = "forecast.weather.gov" },
-		{ .host = "www.spc.noaa.gov", .skip_cache = true },
-		{ .host = "mesonet.agron.iastate.edu" },
+		{ .hosts = { "api.weather.gov" }, .interval_ms = 500 },
+		{ .hosts = { "forecast.weather.gov" }, .interval_ms = 500 },
+		{ .hosts = { "www.spc.noaa.gov" }, .interval_ms = 500, .skip_cache = true },
+		{ .hosts = { "mesonet.agron.iastate.edu", "iem.weather.im" }, .interval_ms = 2000,
+			.date_includes_age = true },
 	};
 	if (!verified)
 		return NULL;
 	for (size_t i = 0; i < sizeof providers / sizeof providers[0]; i++)
-		if (strcasecmp(host, providers[i].host) == 0)
-			return &providers[i];
+		for (size_t j = 0; j < PROVIDER_HOSTS && providers[i].hosts[j]; j++)
+			if (strcasecmp(host, providers[i].hosts[j]) == 0)
+				return &providers[i];
 	return NULL;
 }
 
@@ -59,9 +63,9 @@ unsigned http_provider_pace_delay(const HttpProvider *provider, uint64_t now_ms)
 	if (!provider || !provider->has_request || now_ms < provider->last_request_ms)
 		return 0;
 	uint64_t elapsed = now_ms - provider->last_request_ms;
-	if (elapsed >= MIN_REQUEST_INTERVAL_MS)
+	if (elapsed >= provider->interval_ms)
 		return 0;
-	return (unsigned)(MIN_REQUEST_INTERVAL_MS - elapsed);
+	return (unsigned)(provider->interval_ms - elapsed);
 }
 
 void http_provider_note_request(HttpProvider *provider, uint64_t now_ms)
@@ -183,7 +187,7 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 	if (!provider)
 		return;
 	bool retryable = response->status == 429 || (response->status >= 500 && response->status < 600);
-	if (response->status >= 200 && response->status < 400) {
+	if (response->status >= 200 && response->status < 300) {
 		provider->backoff = 0;
 		provider->retry_at = 0;
 	}
@@ -222,7 +226,7 @@ void http_cache_record(HttpProvider *provider, const char *url, const char *acce
 	time_t lifetime = max_age;
 	if (max_age < 0 && expires && response->date)
 		lifetime = expires - response->date;
-	if (response->date && age > 0 && age <= MAX_RESPONSE_AGE)
+	if (response->date && !provider->date_includes_age && age > 0 && age <= MAX_RESPONSE_AGE)
 		response->date += age;
 	if (retryable) {
 		http_provider_failure(provider, now);
