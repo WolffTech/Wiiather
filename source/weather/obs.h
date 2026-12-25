@@ -92,5 +92,6 @@ void obs_from_mapclick(const MapClickObservation *m, time_t now, ObsReading *out
 bool obs_parse_mapclick_date(const char *s, int year, time_t *out);
 
 // Merges readings sorted newest first, backfilling missing values from older
-// ones. Leaves the station fields empty.
+// ones. Unlike ws4kp, heat index and wind chill only come from the reading that
+// supplies the temperature. Leaves the station fields empty.
 void obs_merge(const ObsReading *readings, size_t count, time_t now, Observation *out);

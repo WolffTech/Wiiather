@@ -342,7 +342,7 @@ const RegionalCity regional_cities[REGIONAL_CITY_COUNT] = {
 	{ "Columbus", 32.4629, -84.9876, "FFC", 33, 28 },
 	{ "Fall River", 41.6974, -71.1436, "BOX", 74, 71 },
 	{ "New Bedford", 41.6378, -70.9309, "BOX", 82, 69 },
-	{ "Cape Cod", 26.6298, -81.9567, "TBW", 96, 42 },
+	{ "Cape Coral", 26.6298, -81.9567, "TBW", 96, 42 },
 	{ "Belmar", 40.1830, -74.0243, "PHI", 87, 95 },
 	{ "Holland", 42.7736, -86.1023, "GRR", 27, 37 },
 	{ "Newark", 40.7320, -74.1742, "OKX", 27, 42 },

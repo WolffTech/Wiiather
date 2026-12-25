@@ -157,6 +157,35 @@ static void test_merge_backfills(void)
 	CHECK(o.stale);
 }
 
+static void test_merge_takes_indices_from_temperature_reading(void)
+{
+	ObsReading readings[3] = { full_reading(5000), full_reading(4000), full_reading(3000) };
+	readings[0].temperature = some((65 - 32) * 5 / 9.0);
+	readings[0].dewpoint.valid = false;
+	readings[1].temperature = some(26);
+	readings[1].heat_index = some(27.6);
+	readings[2].temperature = some(27);
+	readings[2].heat_index = some(30.1);
+	Observation o;
+	obs_merge(readings, 3, 5000, &o);
+	CHECK_NEAR(o.temperature.value, (65 - 32) * 5 / 9.0);
+	CHECK(!o.heat_index.valid);
+	CHECK_NEAR(o.dewpoint.value, 18);
+
+	readings[1].temperature = some(-5);
+	readings[1].heat_index.valid = false;
+	readings[1].wind_chill = some(-12);
+	obs_merge(readings, 2, 5000, &o);
+	CHECK(!o.wind_chill.valid);
+
+	readings[0].temperature.valid = false;
+	readings[0].wind_chill = some(-20);
+	obs_merge(readings, 3, 5000, &o);
+	CHECK_NEAR(o.temperature.value, -5);
+	CHECK_NEAR(o.wind_chill.value, -12);
+	CHECK(!o.heat_index.valid);
+}
+
 int main(void)
 {
 	test_time_parsing();
@@ -164,6 +193,7 @@ int main(void)
 	test_quality_rules();
 	test_mapclick_selection();
 	test_merge_backfills();
+	test_merge_takes_indices_from_temperature_reading();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;
