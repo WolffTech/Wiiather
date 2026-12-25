@@ -1,84 +1,34 @@
 #include "radar.h"
 
-#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
-#include "util/utc.h"
 
 bool radar_supported(const char *state)
 {
 	return strcmp(state, "AK") && strcmp(state, "HI");
 }
 
-// Keeps the newest RADAR_IMAGES distinct times, oldest first.
-static void add_time(RadarTimes *times, time_t t)
+void radar_url(time_t time, char out[RADAR_URL_SIZE])
 {
-	size_t i = times->count;
-	while (i > 0 && times->times[i - 1] > t)
-		i--;
-	if (i > 0 && times->times[i - 1] == t)
-		return;
-	if (times->count == RADAR_IMAGES) {
-		if (i == 0)
-			return; // older than all of them
-		// Drop the oldest to make room.
-		memmove(times->times, times->times + 1, (i - 1) * sizeof times->times[0]);
-		times->times[i - 1] = t;
-		return;
-	}
-	memmove(times->times + i + 1, times->times + i, (times->count - i) * sizeof times->times[0]);
-	times->times[i] = t;
-	times->count++;
+	struct tm tm;
+	gmtime_r(&time, &tm);
+	strftime(out, RADAR_URL_SIZE,
+		"https://mesonet.agron.iastate.edu/archive/data/%Y/%m/%d/GIS/uscomp/n0r_%Y%m%d%H%M.png", &tm);
 }
 
-static bool parse_digits(const char *s, size_t n, int *out)
+time_t radar_newest(const RadarImages *cache, time_t now)
 {
-	*out = 0;
-	for (size_t i = 0; i < n; i++) {
-		if (!isdigit((unsigned char)s[i]))
-			return false;
-		*out = *out * 10 + (s[i] - '0');
-	}
-	return true;
+	time_t newest = now - now % RADAR_INTERVAL_SECONDS;
+	time_t cached = cache->count ? cache->images[cache->count - 1].time : 0;
+	return cached > newest ? cached : newest;
 }
 
-// "YYYYMMDDHHMM.png\"" to UTC.
-static bool parse_name_time(const char *s, time_t *out)
-{
-	int year, month, day, hour, minute;
-	if (!parse_digits(s, 4, &year) || !parse_digits(s + 4, 2, &month) || !parse_digits(s + 6, 2, &day) ||
-		!parse_digits(s + 8, 2, &hour) || !parse_digits(s + 10, 2, &minute) || strncmp(s + 12, ".png\"", 5) != 0)
-		return false;
-	if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59)
-		return false;
-	*out = (time_t)utc_days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60;
-	return true;
-}
-
-size_t radar_add_listing(RadarTimes *times, const char *html)
-{
-	static const char prefix[] = "href=\"n0r_";
-	size_t found = 0;
-	for (const char *p = strstr(html, prefix); p; p = strstr(p, prefix)) {
-		p += sizeof prefix - 1;
-		time_t t;
-		if (parse_name_time(p, &t)) {
-			add_time(times, t);
-			found++;
-		}
-	}
-	return found;
-}
-
-RadarTimes radar_missing(const RadarTimes *times, const RadarImages *cache)
+RadarTimes radar_missing(const RadarImages *cache, time_t newest)
 {
 	RadarTimes missing = { 0 };
-	for (size_t i = 0; i < times->count; i++) {
-		time_t t = times->times[i];
-		if (cache->count == RADAR_IMAGES && t < cache->images[0].time)
-			continue;
+	for (size_t i = RADAR_IMAGES; i > 0; i--) {
+		time_t t = newest - (time_t)(i - 1) * RADAR_INTERVAL_SECONDS;
 		size_t j = 0;
 		while (j < cache->count && cache->images[j].time != t)
 			j++;
@@ -86,6 +36,15 @@ RadarTimes radar_missing(const RadarTimes *times, const RadarImages *cache)
 			missing.times[missing.count++] = t;
 	}
 	return missing;
+}
+
+bool radar_skip_newest(time_t *newest, time_t now)
+{
+	time_t previous = *newest - RADAR_INTERVAL_SECONDS;
+	if (now - previous >= RADAR_STALE_SECONDS)
+		return false;
+	*newest = previous;
+	return true;
 }
 
 void radar_store(RadarImages *cache, const RadarImage *image)

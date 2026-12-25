@@ -34,16 +34,17 @@ typedef struct {
 	RadarImage images[RADAR_IMAGES];
 } RadarImages;
 
-// The newest image times in directory listings, oldest first.
+// Image times, oldest first.
 typedef struct {
 	size_t count;
 	time_t times[RADAR_IMAGES];
 } RadarTimes;
 
-// Adds the time of each n0r_YYYYMMDDHHMM.png linked from a directory
-// listing. Returns how many links it found.
-size_t radar_add_listing(RadarTimes *times, const char *html);
-RadarTimes radar_missing(const RadarTimes *times, const RadarImages *cache);
+#define RADAR_URL_SIZE 128
+void radar_url(time_t time, char out[RADAR_URL_SIZE]);
+time_t radar_newest(const RadarImages *cache, time_t now);
+RadarTimes radar_missing(const RadarImages *cache, time_t newest);
+bool radar_skip_newest(time_t *newest, time_t now);
 void radar_store(RadarImages *cache, const RadarImage *image);
 bool radar_stale(const RadarImages *loop, time_t now);
 bool radar_publish(RadarImages *loop, const RadarImages *cache, time_t now);
