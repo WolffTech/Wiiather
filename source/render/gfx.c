@@ -7,20 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ICON_CACHE_MAX 20
-#define IMAGE_CACHE_MAX 8
-
-typedef struct {
-	GRRLIB_texImg *tex;
-	u32 last_used;
-} TexCacheSlot;
-
 static GRRLIB_texImg *font_tex[FONT_COUNT];
-static TexCacheSlot icon_cache[ICON_COUNT];
-static TexCacheSlot image_cache[IMG_COUNT];
-static size_t icon_loaded;
-static size_t image_loaded;
-static u32 map_frame; // frames presented, for texture caches
+static GRRLIB_texImg *icon_tex[ICON_COUNT];
+static GRRLIB_texImg *image_tex[IMG_COUNT];
+static u32 map_frame; // frames presented, for the map tile cache
 
 void gfx_init(void)
 {
@@ -233,49 +223,13 @@ void gfx_text(const TextStyle *style, f32 x, f32 top, TextAlign align, const cha
 	draw_text_passes(style, x, top, align, text, style->shadow, 3, 3);
 }
 
-static int cache_pick_victim(const TexCacheSlot *slots, size_t count, u32 frame)
+static GRRLIB_texImg *load_texture(const u8 *png)
 {
-	int victim = -1;
-	u32 oldest_age = 0;
-	for (size_t i = 0; i < count; i++) {
-		if (!slots[i].tex || slots[i].last_used == frame)
-			continue;
-		u32 age = frame - slots[i].last_used;
-		if (victim < 0 || age > oldest_age) {
-			victim = (int)i;
-			oldest_age = age;
-		}
-	}
-	return victim;
-}
-
-static GRRLIB_texImg *cache_get(TexCacheSlot *slots, size_t count, size_t *loaded, size_t limit, size_t id,
-	const u8 *png, bool center_handle)
-{
-	TexCacheSlot *slot = &slots[id];
-	if (slot->tex) {
-		slot->last_used = map_frame;
-		return slot->tex;
-	}
-	while (*loaded >= limit) {
-		int victim = cache_pick_victim(slots, count, map_frame);
-		if (victim < 0)
-			break;
-		GRRLIB_FreeTexture(slots[victim].tex);
-		slots[victim].tex = NULL;
-		(*loaded)--;
-	}
 	GRRLIB_texImg *tex = GRRLIB_LoadTexturePNG(png);
-	if (!tex || !tex->data) {
-		if (tex)
-			GRRLIB_FreeTexture(tex);
+	if (tex && !tex->data) {
+		GRRLIB_FreeTexture(tex);
 		return NULL;
 	}
-	if (center_handle)
-		GRRLIB_SetHandle(tex, tex->w / 2, tex->h / 2);
-	slot->tex = tex;
-	slot->last_used = map_frame;
-	(*loaded)++;
 	return tex;
 }
 
@@ -283,10 +237,10 @@ void gfx_image(ImageId id, f32 x, f32 y)
 {
 	if ((size_t)id >= IMG_COUNT)
 		return;
-	GRRLIB_texImg *tex = cache_get(image_cache, IMG_COUNT, &image_loaded, IMAGE_CACHE_MAX, id, image_assets[id].png,
-		false);
-	if (tex)
-		GRRLIB_DrawImg(x, y, tex, 0, 1, 1, RGBA_WHITE);
+	if (!image_tex[id])
+		image_tex[id] = load_texture(image_assets[id].png);
+	if (image_tex[id])
+		GRRLIB_DrawImg(x, y, image_tex[id], 0, 1, 1, RGBA_WHITE);
 }
 
 void gfx_clip(f32 x, f32 y, f32 w, f32 h)
@@ -311,9 +265,13 @@ void gfx_icon_faded(IconId id, f32 x, f32 y, f32 w, f32 h, u32 time_ms, u8 alpha
 	if ((size_t)id >= ICON_COUNT)
 		return;
 	const IconAsset *icon = &icon_assets[id];
-	GRRLIB_texImg *tex = cache_get(icon_cache, ICON_COUNT, &icon_loaded, ICON_CACHE_MAX, id, icon->png, true);
-	if (!tex)
-		return;
+	GRRLIB_texImg *tex = icon_tex[id];
+	if (!tex) {
+		tex = icon_tex[id] = load_texture(icon->png);
+		if (!tex)
+			return;
+		GRRLIB_SetHandle(tex, tex->w / 2, tex->h / 2);
+	}
 	u32 frame = icon->delay_ms ? (time_ms / icon->delay_ms) % icon->frames : 0;
 	bool scaled = w != icon->w || h != icon->h;
 	// GRRLIB scales about the middle of the part.
@@ -330,9 +288,10 @@ void gfx_icon(IconId id, f32 x, f32 y, u32 time_ms)
 	gfx_icon_scaled(id, x, y, icon->w, icon->h, time_ms);
 }
 
-// Decoded map tiles; enough for every tile a 640x480 view can touch in both
-// of the radar's layers, so a steady view never reloads one.
-#define MAP_CACHE_SLOTS 24
+// Decoded map tiles; enough for the most the displays can touch at one location,
+// 24 in the radar's two layers and 9 in the regional map, so a rotation never
+// reloads one.
+#define MAP_CACHE_SLOTS 33
 
 typedef struct {
 	GRRLIB_texImg *tex; // NULL when empty
