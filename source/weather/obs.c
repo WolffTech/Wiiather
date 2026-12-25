@@ -364,7 +364,14 @@ void obs_merge(const ObsReading *readings, size_t count, time_t now, Observation
 	const ObsReading *latest = &readings[0];
 	snprintf(out->text_description, sizeof out->text_description, "%s", latest->text_description);
 	snprintf(out->icon_url, sizeof out->icon_url, "%s", latest->icon_url);
-	BACKFILL(temperature);
+	for (size_t i = 0; i < count; i++) {
+		if (readings[i].temperature.valid) {
+			out->temperature = readings[i].temperature;
+			out->heat_index = readings[i].heat_index;
+			out->wind_chill = readings[i].wind_chill;
+			break;
+		}
+	}
 	BACKFILL(dewpoint);
 	BACKFILL(wind_direction);
 	BACKFILL(wind_speed);
@@ -372,8 +379,6 @@ void obs_merge(const ObsReading *readings, size_t count, time_t now, Observation
 	BACKFILL(pressure);
 	BACKFILL(visibility);
 	BACKFILL(relative_humidity);
-	BACKFILL(heat_index);
-	BACKFILL(wind_chill);
 	// cloudLayers has no "value" key, so ws4kp takes it from the latest only.
 	out->ceiling = latest->ceiling;
 	out->pressure_previous = count > 1 ? readings[1].pressure : NONE;
