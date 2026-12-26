@@ -355,19 +355,23 @@ void gfx_map(MapId map, f32 src_x, f32 src_y, f32 scale, f32 x, f32 y, f32 w, f3
 	int first_row = floorf(src_y / MAP_TILE_STRIDE), last_row = floorf((src_y + h / scale) / MAP_TILE_STRIDE);
 	GRRLIB_SetAntiAliasing(true);
 	for (int row = first_row < 0 ? 0 : first_row; row <= last_row && row < m->rows; row++) {
+		GfxSpan rows = gfx_visible_span(row, MAP_TILE_STRIDE, m->h, src_y, h / scale);
+		if (rows.length <= 0)
+			continue;
 		for (int col = first_col < 0 ? 0 : first_col; col <= last_col && col < m->cols; col++) {
+			GfxSpan cols = gfx_visible_span(col, MAP_TILE_STRIDE, m->w, src_x, w / scale);
+			if (cols.length <= 0)
+				continue;
 			GRRLIB_texImg *tex = map_tile(map, row * m->cols + col);
 			if (!tex)
 				continue;
-			// The tile's inner pixels, skipping its apron and any padding past the map.
-			int part_w = m->w - col * MAP_TILE_STRIDE, part_h = m->h - row * MAP_TILE_STRIDE;
-			part_w = part_w < MAP_TILE_STRIDE ? part_w : MAP_TILE_STRIDE;
-			part_h = part_h < MAP_TILE_STRIDE ? part_h : MAP_TILE_STRIDE;
-			f32 left = x + (col * MAP_TILE_STRIDE - src_x) * scale;
-			f32 top = y + (row * MAP_TILE_STRIDE - src_y) * scale;
+			f32 part_x = 1 + cols.start - col * MAP_TILE_STRIDE;
+			f32 part_y = 1 + rows.start - row * MAP_TILE_STRIDE;
+			f32 left = x + (cols.start - src_x) * scale;
+			f32 top = y + (rows.start - src_y) * scale;
 			// GRRLIB scales about the middle of the part.
-			GRRLIB_DrawPart(left + part_w * (scale - 1) / 2, top + part_h * (scale - 1) / 2, 1, 1, part_w, part_h, tex,
-				0, scale, scale, RGBA_WHITE);
+			GRRLIB_DrawPart(left + cols.length * (scale - 1) / 2, top + rows.length * (scale - 1) / 2, part_x, part_y,
+				cols.length, rows.length, tex, 0, scale, scale, RGBA_WHITE);
 		}
 	}
 	GRRLIB_SetAntiAliasing(false);
