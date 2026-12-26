@@ -144,6 +144,9 @@ make dist
 
 ### Test a branch on your Wii
 
+If your branch predates **Build for Wii**, merge or rebase it onto the latest
+`main` first. GitHub uses both workflow files from the selected branch.
+
 1. In GitHub, open **Actions → Build for Wii → Run workflow**, select the
    branch to test, and run the workflow.
 2. Once the build and tests pass, download `wiiather-<commit SHA>` from
