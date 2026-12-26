@@ -142,7 +142,16 @@ make dist
 `scripts/build-deps.sh` builds GRRLIB and a Wii-configured mbedTLS.
 `make dist` outputs the Homebrew Channel package to `dist/apps/wiiather/`.
 
-Development targets:
+### Test a branch on your Wii
+
+1. In GitHub, open **Actions → Build for Wii → Run workflow**, select the
+   branch to test, and run the workflow.
+2. Once the build and tests pass, download `wiiather-<commit SHA>` from
+   **Artifacts** on the run summary.
+3. Extract the ZIP and merge its `apps/` folder into the root of your SD card.
+   Launch Wiiather from the Homebrew Channel.
+
+### Development targets
 
 ```sh
 make                                # Build wiiather.dol (also runs in Dolphin)

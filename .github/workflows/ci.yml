@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -41,3 +42,4 @@ jobs:
         with:
           name: wiiather-${{ github.sha }}
           path: dist/
+          if-no-files-found: error

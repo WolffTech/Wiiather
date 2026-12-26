@@ -1,0 +1,11 @@
+name: Build for Wii
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sd-card:
+    uses: ./.github/workflows/ci.yml
