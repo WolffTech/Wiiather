@@ -123,11 +123,27 @@ static void test_slot_reuse_plan(void)
 		assert(slot_from[i] == (int)i && upload[i]);
 }
 
+static void assert_span(GfxSpan span, float start, float length)
+{
+	assert(span.start == start && span.length == length);
+}
+
+static void test_visible_span_stays_inside_view_and_map(void)
+{
+	assert_span(gfx_visible_span(22, 254, 6800, 5642, 640), 5642, 200);
+	assert_span(gfx_visible_span(23, 254, 6800, 5642, 640), 5842, 254);
+	assert_span(gfx_visible_span(24, 254, 6800, 5642, 640), 6096, 186);
+	assert_span(gfx_visible_span(26, 254, 6800, 6160, 640), 6604, 196);
+	assert_span(gfx_visible_span(3, 254, 6800, 122, 640), 762, 0);
+	assert_span(gfx_visible_span(2, 254, 571, 400, 232.5f), 508, 63);
+}
+
 int main(void)
 {
 	test_swizzle_rgba8_bytes_full();
 	test_swizzle_indexed_radar();
 	test_slot_reuse_plan();
+	test_visible_span_stays_inside_view_and_map();
 	puts("all tests passed");
 	return 0;
 }

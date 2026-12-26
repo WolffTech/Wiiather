@@ -147,6 +147,20 @@ static inline void gfx_swizzle_indexed_rgba8(
 	}
 }
 
+typedef struct {
+	float start, length;
+} GfxSpan;
+
+static inline GfxSpan gfx_visible_span(int tile, int stride, int map_size, float view_start, float view_length)
+{
+	float tile_start = tile * stride;
+	float tile_end = tile_start + stride < map_size ? tile_start + stride : map_size;
+	float view_end = view_start + view_length;
+	float start = tile_start > view_start ? tile_start : view_start;
+	float end = tile_end < view_end ? tile_end : view_end;
+	return (GfxSpan){ start, end > start ? end - start : 0 };
+}
+
 static inline void gfx_plan_slot_reuse(const bool *old_allocated, const bool *old_valid, const time_t *old_times,
 	size_t capacity, const time_t *new_times, size_t new_count, int *slot_from, bool *needs_upload)
 {
